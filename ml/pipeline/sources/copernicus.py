@@ -25,6 +25,7 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -96,17 +97,20 @@ def download(aoi: AOI, period: Period, out_dir: Path) -> list[Path]:
     con = connect()
     cube = build_cube(con, aoi, period)
     title = f"sentinel-ml {aoi.name} {period.label}"
+    tmp = out_dir.with_name(out_dir.name + ".partial")
+    shutil.rmtree(tmp, ignore_errors=True)  # leftovers of an interrupted download
     try:
         job = cube.create_job(out_format="GTiff", title=title)
         log.info("openEO batch job %s started for %s", job.job_id, period.label)
         job.start_and_wait(print=lambda msg: log.debug("%s", msg))
-        tmp = out_dir.with_name(out_dir.name + ".partial")
-        tmp.mkdir(parents=True, exist_ok=True)
+        tmp.mkdir(parents=True)
         job.get_results().download_files(tmp)
     except JobFailedException as exc:
         raise PipelineError(f"openEO batch job for {period.label} failed: {exc}") from None
     except OpenEoApiError as exc:
         raise PipelineError(f"openEO request for {period.label} failed: {exc}") from None
+    except OSError as exc:
+        raise PipelineError(f"Network error while talking to openEO for {period.label}: {exc}") from None
 
     tifs = sorted(p for p in tmp.iterdir() if p.suffix.lower() in (".tif", ".tiff"))
     if not tifs:

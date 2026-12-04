@@ -26,11 +26,11 @@ COLUMNS = (
 )
 
 
-def _fmt(v) -> str:
+def _fmt(v, decimals: int = 3) -> str:
     if v is None:
         return "n/a"
     if isinstance(v, float):
-        return f"{v:.3f}" if abs(v) < 10 else f"{v:.1f}"
+        return f"{v:.{decimals}f}"
     return str(v)
 
 
@@ -39,7 +39,7 @@ def row(m: dict) -> list[str]:
     years = m["reference"]["loss_years"]
     return [
         f"`{m['run_id']}`", m["aoi_id"], m["period_before"], m["period_after"], f"{years[0]}-{years[1]}",
-        _fmt(m["domain"]["area_ha"]), _fmt(la["pipeline"]), _fmt(la["hansen_in_domain"]),
+        _fmt(m["domain"]["area_ha"], 1), _fmt(la["pipeline"], 2), _fmt(la["hansen_in_domain"], 2),
         _fmt(cm["tp"]), _fmt(cm["fp"]), _fmt(cm["fn"]),
         _fmt(m["precision"]), _fmt(m["recall"]), _fmt(m["f1"]), _fmt(m["iou"]),
     ]
