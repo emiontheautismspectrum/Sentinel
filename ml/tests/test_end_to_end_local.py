@@ -8,7 +8,10 @@ from datetime import date, timedelta
 
 import numpy as np
 import rasterio
+import pytest
 from affine import Affine
+from pyproj import Transformer
+from shapely.geometry import shape
 
 from pipeline import config, run
 from pipeline.reference import hansen as hansen_mod
@@ -78,18 +81,55 @@ def test_cli_end_to_end_local(tmp_path, monkeypatch):
     assert shape_errors(result) == []
     for name in ("before_rgb.png", "after_rgb.png", "loss_mask.png", "metrics.json", "composite_before_count.tif"):
         assert (out / name).exists(), name
-    # The 16 ha clear-cut lies inside the AOI and forest; allow edge effects of a few pixels.
+    # The 400 m x 400 m clear-cut sits at x = left+300..700 m, y = top-300..700 m,
+    # i.e. rows/cols 30..69 of the 10 m grid: exactly 16 ha, fully inside AOI and forest.
     assert len(result["polygons"]["features"]) == 1
-    assert 14.0 < result["stats"]["loss_area_ha"] < 18.0
-    assert result["stats"]["forest_area_ha"] > 0
+    assert result["stats"]["loss_area_ha"] == pytest.approx(16.0)
+    feat = result["polygons"]["features"][0]
+    assert feat["properties"]["area_ha"] == pytest.approx(16.0)
+    to_wgs84 = Transformer.from_crs(grid.crs, "EPSG:4326", always_xy=True)
+    exp_lon, exp_lat = to_wgs84.transform(left + 500, top - 500)
+    c = shape(feat["geometry"]).centroid
+    assert c.x == pytest.approx(exp_lon, abs=2e-5) and c.y == pytest.approx(exp_lat, abs=2e-5)  # ~2 m
+
+    # Confusion matrix must match the synthetic layout pixel for pixel.
+    aoi_mask = aoi.mask()
+    cut10 = np.zeros(grid.shape, bool)
+    cut10[30:70, 30:70] = True
+    domain = (forest == config.WORLDCOVER_TREE_CLASS) & aoi_mask
+    pred, label = cut10 & domain, lossyear > 0
+    expected = {
+        "tp": int((pred & label & domain).sum()),
+        "fp": int((pred & ~label & domain).sum()),
+        "fn": int((~pred & label & domain).sum()),
+        "tn": int((~pred & ~label & domain).sum()),
+    }
     metrics = json.loads((out / "metrics.json").read_text())
-    assert metrics["confusion_matrix"]["tp"] > 0 and metrics["precision"] is not None
+    assert metrics["confusion_matrix"] == expected
+    assert expected["tp"] > 0 and expected["fp"] > 0 and expected["fn"] > 0
     assert metrics["reference"]["loss_years"] == [2023, 2024]
+    assert result["stats"]["forest_area_ha"] == pytest.approx(domain.sum() / 100, abs=0.01)
+
+    # Same run id again: refused, the existing results stay.
+    again = run.main([
+        "--aoi", str(aoi_path), "--before", "2023-06-01/2023-08-31", "--after", "2024-06-01/2024-08-31",
+        "--source", "local", "--inputs-dir", str(inputs), "--run-id", "e2e",
+    ])
+    assert again == 2 and (out / "metrics.json").exists()
 
 
-def test_cli_reports_expected_errors_without_traceback(tmp_path, capsys):
+def test_cli_reports_expected_errors_as_one_line(tmp_path, caplog):
     bad = tmp_path / "bad.geojson"
     bad.write_text("{not json")
     code = run.main(["--aoi", str(bad), "--before", "2023-06-01/2023-08-31", "--after", "2024-06-01/2024-08-31"])
     assert code == 2
-    assert "Traceback" not in capsys.readouterr().err
+    errors = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1 and "not valid JSON" in errors[0].getMessage()
+    assert errors[0].exc_info is None
+
+
+@pytest.mark.parametrize("args", [["--run-id", "../escape"], ["--run-id", "a b"], ["--update-docs"]])
+def test_cli_rejects_bad_arguments(args):
+    with pytest.raises(SystemExit) as exc:
+        run.parse_args(["--aoi", "x", "--before", "2023-06-01/2023-08-31", "--after", "2024-06-01/2024-08-31", *args])
+    assert exc.value.code == 2

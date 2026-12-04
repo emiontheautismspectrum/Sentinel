@@ -82,14 +82,15 @@ def load_hansen(grid: Grid, cache_dir: Path = config.CACHE_DIR) -> HansenLayers:
         try:
             arrays = _via_earthengine(grid, cache_dir)
             access = "earthengine"
-        except Exception as exc:  # any EE failure falls back to the public tiles
+        except Exception as exc:  # any EE failure (auth, quota, network) falls back to the public tiles
             log.warning("Earth Engine access failed (%s); falling back to direct tile download.", exc)
     if arrays is None:
         arrays = _via_direct(grid)
 
-    write_geotiff(cache, [arrays["lossyear"], arrays["treecover2000"]], grid, names=list(LAYERS))
-    with rasterio.open(cache, "r+") as dst:
-        dst.update_tags(access=access, version=config.HANSEN_VERSION)
+    write_geotiff(
+        cache, [arrays["lossyear"], arrays["treecover2000"]], grid, names=list(LAYERS),
+        tags={"access": access, "version": config.HANSEN_VERSION},
+    )
     return HansenLayers(arrays["lossyear"], arrays["treecover2000"], config.HANSEN_VERSION, access)
 
 
@@ -100,7 +101,7 @@ def _via_direct(grid: Grid) -> dict[str, np.ndarray]:
         urls = [config.HANSEN_URL.format(version=config.HANSEN_VERSION, layer=layer, tile=t) for t in tiles]
         arr, used = warp_tiles_to_grid(urls, grid)
         if not used:
-            raise PipelineError(f"Could not read any Hansen {layer} tile for this AOI (network problem?).")
+            raise PipelineError(f"No Hansen {layer} tile exists for this AOI ({', '.join(tiles)}).")
         out[layer] = arr
     return out
 

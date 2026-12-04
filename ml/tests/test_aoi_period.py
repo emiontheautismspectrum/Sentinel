@@ -42,6 +42,13 @@ def test_bad_aoi(tmp_path, geometry, match):
         load_aoi(_write(tmp_path, geometry))
 
 
+def test_long_diagonal_strip_hits_bbox_limit(tmp_path):
+    # ~0.002 deg wide, ~0.9 deg long diagonal: small area, huge bounding box
+    coords = [[69.0, 41.0], [69.9, 41.7], [69.902, 41.7], [69.002, 41.0], [69.0, 41.0]]
+    with pytest.raises(PipelineError, match="bounding box"):
+        load_aoi(_write(tmp_path, {"type": "Polygon", "coordinates": [coords]}))
+
+
 def test_missing_file(tmp_path):
     with pytest.raises(PipelineError, match="not found"):
         load_aoi(tmp_path / "nope.geojson")

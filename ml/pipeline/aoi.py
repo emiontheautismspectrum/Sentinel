@@ -152,6 +152,12 @@ def load_aoi(path: str | Path, max_area_km2: float = config.AOI_MAX_AREA_KM2) ->
 
     name = str(properties.get("name") or path.stem)
     grid = make_grid(geom_utm, epsg)
+    bbox_km2 = grid.width * grid.height * grid.pixel_area_m2 / 1e6
+    if bbox_km2 > config.AOI_MAX_BBOX_KM2:
+        raise PipelineError(
+            f"AOI bounding box is {bbox_km2:.1f} km2, above the limit of {config.AOI_MAX_BBOX_KM2:g} km2; "
+            "imagery is downloaded for the whole box, so split long or diagonal AOIs."
+        )
     return AOI(name=name, geometry_wgs84=geom, geometry_utm=geom_utm, epsg=epsg, area_km2=area_km2, grid=grid)
 
 

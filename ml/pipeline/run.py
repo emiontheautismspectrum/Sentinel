@@ -11,6 +11,7 @@ import argparse
 import json
 import logging
 import re
+import shutil
 import sys
 import time
 from contextlib import contextmanager
@@ -43,9 +44,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--update-docs", action="store_true", help="with --evaluate: refresh the table in docs/validation.md")
     p.add_argument("--threshold", type=float, default=config.DNDVI_THRESHOLD, help="dNDVI loss threshold")
     p.add_argument("--min-area-ha", type=float, default=config.MIN_PATCH_HA, help="drop patches smaller than this")
-    p.add_argument("--run-id", default=None, help="name of the output folder (default: <aoi>_<UTC time>)")
+    p.add_argument("--run-id", default=None, help="output folder name, letters/digits/_/- (default: <aoi>_<UTC time>)")
+    p.add_argument("--overwrite", action="store_true", help="replace an existing output folder with the same run id")
     p.add_argument("-v", "--verbose", action="store_true", help="debug logging")
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    if args.update_docs and not args.evaluate:
+        p.error("--update-docs needs --evaluate")
+    if args.run_id is not None and not _RUN_ID_RE.match(args.run_id):
+        p.error("--run-id may contain only letters, digits, '_' and '-' (it becomes a folder name and a URL part)")
+    return args
+
+
+_RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 
 
 def _slug(text: str) -> str:
@@ -82,7 +92,11 @@ def run(args: argparse.Namespace) -> Path:
     )
     run_id = args.run_id or f"{_slug(aoi.name)}_{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
     out_dir = config.RESULTS_DIR / run_id
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if out_dir.exists():
+        if not args.overwrite:
+            raise PipelineError(f"Output folder {out_dir} already exists; use another --run-id or --overwrite.")
+        shutil.rmtree(out_dir)  # stale files (e.g. an old metrics.json) must not survive
+    out_dir.mkdir(parents=True)
 
     if args.source == "copernicus":
         from .sources.copernicus import fetch_scenes
@@ -218,8 +232,9 @@ def run(args: argparse.Namespace) -> Path:
         if args.update_docs:
             from .report import update_validation_doc
 
-            update_validation_doc([out_dir / "metrics.json"])
-            log.info("updated %s", config.VALIDATION_DOC)
+            all_runs = sorted(config.RESULTS_DIR.glob("*/metrics.json"))
+            update_validation_doc(all_runs)
+            log.info("updated %s with %d run(s)", config.VALIDATION_DOC, len(all_runs))
 
     log.info("results in %s", out_dir)
     return out_dir
@@ -234,10 +249,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     for noisy in ("openeo", "rasterio", "urllib3", "googleapiclient", "fiona", "pyogrio"):
         logging.getLogger(noisy).setLevel(logging.DEBUG if args.verbose else logging.WARNING)
-    if config.ENV_FILE.exists():
-        from dotenv import load_dotenv
-
-        load_dotenv(config.ENV_FILE, override=False)
     try:
         run(args)
     except PipelineError as exc:

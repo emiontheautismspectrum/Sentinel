@@ -52,9 +52,14 @@ python -m pipeline.run `
 ```
 
 Useful flags: `--threshold -0.25` (dNDVI threshold), `--min-area-ha 1.0`,
-`--run-id my_run`, `--source local --inputs-dir data/inputs`, `--update-docs`
-(refresh the table in `docs/validation.md`), `-v` (debug logs). Expected failures
-(bad AOI, too cloudy, auth missing) print one error line and exit with code 2.
+`--run-id my_run` (letters, digits, `_`, `-`; an existing folder is refused
+unless `--overwrite`), `--source local --inputs-dir data/inputs`,
+`--update-docs` (with `--evaluate`: rebuild the table in `docs/validation.md`
+from all runs in `data/results`), `-v` (debug logs). Expected failures (bad AOI,
+too cloudy, auth missing, network) print one error line and exit with code 2.
+
+`SENTINEL_DATA_DIR` (environment or `ml/.env`) moves `data/` elsewhere. AOIs are
+limited to 100 km2 and their bounding box to 200 km2 (`config.py`).
 
 `ml/aois/example.geojson` is a **placeholder** AOI (3.4 x 3.4 km on the Syr Darya
 floodplain, Namangan Region), chosen only because Hansen maps a small 2024 loss

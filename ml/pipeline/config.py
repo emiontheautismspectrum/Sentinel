@@ -9,18 +9,27 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 # --------------------------------------------------------------------------- paths
 ML_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = ML_DIR.parent
-DATA_DIR = Path(os.environ.get("SENTINEL_DATA_DIR", REPO_ROOT / "data"))
+ENV_FILE = ML_DIR / ".env"
+# Load ml/.env before any path is derived, so SENTINEL_DATA_DIR from the file takes
+# effect. Variables already set in the environment win over the file.
+load_dotenv(ENV_FILE, override=False)
+
+DATA_DIR = Path(os.environ.get("SENTINEL_DATA_DIR") or REPO_ROOT / "data")
 CACHE_DIR = DATA_DIR / "cache"
 RESULTS_DIR = DATA_DIR / "results"
 INPUTS_DIR = DATA_DIR / "inputs"
-ENV_FILE = ML_DIR / ".env"
 VALIDATION_DOC = REPO_ROOT / "docs" / "validation.md"
 
 # --------------------------------------------------------------------------- AOI / grid
 AOI_MAX_AREA_KM2 = 100.0
+# The download and all arrays are sized by the AOI's bounding box, so it is limited
+# too (a long diagonal strip can have a small area but a huge bbox).
+AOI_MAX_BBOX_KM2 = 2 * AOI_MAX_AREA_KM2
 PIXEL_SIZE_M = 10.0  # pipeline grid resolution (Sentinel-2 10 m bands)
 
 # --------------------------------------------------------------------------- Sentinel-2 L2A

@@ -27,6 +27,7 @@ import logging
 import os
 import shutil
 import time
+from datetime import date
 from pathlib import Path
 
 from .. import config
@@ -90,48 +91,68 @@ def build_cube(con, aoi: AOI, period: Period):
     return cube.resample_spatial(resolution=config.PIXEL_SIZE_M, projection=aoi.epsg, method="near")
 
 
-def download(aoi: AOI, period: Period, out_dir: Path) -> list[Path]:
+def _scene_files(folder: Path) -> list[tuple[date, Path]]:
+    """(date, path) for every GeoTIFF in folder (.tif or .tiff)."""
+    files = []
+    for p in sorted(folder.iterdir()):
+        if p.suffix.lower() not in (".tif", ".tiff"):
+            continue
+        day = date_from_name(p.name)
+        if day is None:
+            raise PipelineError(f"Unexpected file name from openEO (no date): {p}")
+        files.append((day, p))
+    return files
+
+
+def _log_job_errors(job) -> None:
+    """Show the backend's error log lines; they usually say why a job failed."""
+    try:
+        for entry in list(job.logs(level="error"))[:5]:
+            log.warning("openEO job %s: %s", job.job_id, entry.get("message"))
+    except Exception as exc:  # logs are best effort only
+        log.debug("could not fetch job logs: %s", exc)
+
+
+def download(aoi: AOI, period: Period, out_dir: Path) -> list[tuple[date, Path]]:
     """Run the batch job and download one GeoTIFF per date into out_dir."""
-    from openeo.rest import JobFailedException, OpenEoApiError
+    from openeo.rest import JobFailedException, OpenEoClientException
 
     con = connect()
-    cube = build_cube(con, aoi, period)
-    title = f"sentinel-ml {aoi.name} {period.label}"
     tmp = out_dir.with_name(out_dir.name + ".partial")
     shutil.rmtree(tmp, ignore_errors=True)  # leftovers of an interrupted download
+    job = None
     try:
-        job = cube.create_job(out_format="GTiff", title=title)
+        cube = build_cube(con, aoi, period)
+        job = cube.create_job(out_format="GTiff", title=f"sentinel-ml {aoi.name} {period.label}")
         log.info("openEO batch job %s started for %s", job.job_id, period.label)
-        job.start_and_wait(print=lambda msg: log.debug("%s", msg))
+        job.start_and_wait(print=lambda msg: log.debug("%s", msg), show_error_logs=False)
         tmp.mkdir(parents=True)
         job.get_results().download_files(tmp)
     except JobFailedException as exc:
+        _log_job_errors(job)
         raise PipelineError(f"openEO batch job for {period.label} failed: {exc}") from None
-    except OpenEoApiError as exc:
+    except OpenEoClientException as exc:  # API errors, plain HTTP errors, too many soft errors
         raise PipelineError(f"openEO request for {period.label} failed: {exc}") from None
     except OSError as exc:
         raise PipelineError(f"Network error while talking to openEO for {period.label}: {exc}") from None
 
-    tifs = sorted(p for p in tmp.iterdir() if p.suffix.lower() in (".tif", ".tiff"))
-    if not tifs:
+    if not _scene_files(tmp):
         raise PipelineError(f"Period {period.label}: the backend returned no Sentinel-2 scenes.")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for p in tmp.iterdir():
-        p.replace(out_dir / p.name)
-    tmp.rmdir()
-    return sorted(out_dir.glob("*.tif"))
+    shutil.rmtree(out_dir, ignore_errors=True)
+    tmp.replace(out_dir)
+    return _scene_files(out_dir)
 
 
 def fetch_scenes(aoi: AOI, period: Period, cache_dir: Path = config.CACHE_DIR) -> SceneStack:
     url = os.environ.get("OPENEO_URL") or config.OPENEO_URL
     folder = cache_dir / "s2" / cache_key(aoi, period, url)
-    done_flag = folder / "cache_meta.json"
+    done_flag = folder / "cache_meta.json"  # written only after a complete, checked download
     if done_flag.exists():
         log.info("using cached scenes for %s: %s", period.label, folder)
-        tifs = sorted(folder.glob("*.tif"))
+        files = _scene_files(folder)
     else:
         t0 = time.perf_counter()
-        tifs = download(aoi, period, folder)
+        files = download(aoi, period, folder)
         done_flag.write_text(
             json.dumps(
                 {
@@ -141,16 +162,10 @@ def fetch_scenes(aoi: AOI, period: Period, cache_dir: Path = config.CACHE_DIR) -
                     "bands": list(config.S2_ALL_BANDS),
                     "max_cloud_cover": config.S2_MAX_SCENE_CLOUD_COVER,
                     "backend": url,
-                    "files": [p.name for p in tifs],
+                    "files": [p.name for _, p in files],
                     "download_seconds": round(time.perf_counter() - t0, 1),
                 },
                 indent=2,
             )
         )
-    files = []
-    for p in tifs:
-        day = date_from_name(p.name)
-        if day is None:
-            raise PipelineError(f"Unexpected file name from openEO (no date): {p.name}")
-        files.append((day, p))
     return stack_from_files(files, aoi, period)

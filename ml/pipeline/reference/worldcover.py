@@ -42,7 +42,7 @@ def landcover(grid: Grid, cache_dir: Path = config.CACHE_DIR) -> np.ndarray:
     urls = [config.WORLDCOVER_URL.format(tile=t) for t in tiles_for_bounds(*grid_bounds_wgs84(grid))]
     classes, used = warp_tiles_to_grid(urls, grid, src_nodata=config.WORLDCOVER_NODATA)
     if not used:
-        raise PipelineError("Could not read any ESA WorldCover tile for this AOI (network problem?).")
+        raise PipelineError("No ESA WorldCover tile exists for this AOI (outside the product's coverage?).")
     write_geotiff(cache, [classes], grid, names=["worldcover_class"], nodata=config.WORLDCOVER_NODATA)
     return classes
 
