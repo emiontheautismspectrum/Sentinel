@@ -1,0 +1,253 @@
+"""Command-line entry point.
+
+    python -m pipeline.run --aoi ml/aois/example.geojson \
+        --before 2023-06-01/2023-08-31 --after 2024-06-01/2024-08-31 \
+        --source copernicus --evaluate
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import re
+import sys
+import time
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import config
+from .aoi import load_aoi
+from .errors import PipelineError
+from .period import check_order, parse_period, season_warning
+
+log = logging.getLogger("pipeline")
+
+
+@contextmanager
+def step(name: str):
+    t0 = time.perf_counter()
+    yield
+    log.info("%-34s %7.1f s", name, time.perf_counter() - t0)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(prog="python -m pipeline.run", description="Forest loss detection for one AOI.")
+    p.add_argument("--aoi", required=True, help="GeoJSON file with one Polygon in EPSG:4326")
+    p.add_argument("--before", required=True, help="period before, YYYY-MM-DD/YYYY-MM-DD")
+    p.add_argument("--after", required=True, help="period after, YYYY-MM-DD/YYYY-MM-DD")
+    p.add_argument("--source", choices=("copernicus", "local"), default="copernicus")
+    p.add_argument("--inputs-dir", type=Path, default=config.INPUTS_DIR, help="folder with GeoTIFFs for --source local")
+    p.add_argument("--evaluate", action="store_true", help="compare with Hansen GFC and write metrics.json")
+    p.add_argument("--update-docs", action="store_true", help="with --evaluate: refresh the table in docs/validation.md")
+    p.add_argument("--threshold", type=float, default=config.DNDVI_THRESHOLD, help="dNDVI loss threshold")
+    p.add_argument("--min-area-ha", type=float, default=config.MIN_PATCH_HA, help="drop patches smaller than this")
+    p.add_argument("--run-id", default=None, help="name of the output folder (default: <aoi>_<UTC time>)")
+    p.add_argument("-v", "--verbose", action="store_true", help="debug logging")
+    return p.parse_args(argv)
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9_-]+", "-", text.lower()).strip("-") or "aoi"
+
+
+def run(args: argparse.Namespace) -> Path:
+    # Heavy imports here so `--help` and argument errors are instant.
+    import numpy as np
+
+    from .layers import write_layers
+    from .models.threshold import detect_loss
+    from .postprocess.area import mask_area_ha
+    from .postprocess.vectorize import polygonize, to_feature_collection
+    from .processing.cloud_mask import valid_observations
+    from .processing.composite import check_coverage, median_composite, write_composite
+    from .processing.indices import compute_indices
+    from .raster_io import write_geotiff
+    from .reference.worldcover import landcover
+    from .result import build_result, shape_errors
+
+    before_p, after_p = parse_period(args.before, "before"), parse_period(args.after, "after")
+    check_order(before_p, after_p)
+    warnings: list[str] = []
+    if msg := season_warning(before_p, after_p):
+        log.warning(msg)
+        warnings.append(msg)
+
+    with step("load AOI"):
+        aoi = load_aoi(args.aoi)
+        aoi_mask = aoi.mask()
+    log.info(
+        "AOI %s: %.2f km2, EPSG:%d, grid %dx%d px", aoi.name, aoi.area_km2, aoi.epsg, aoi.grid.width, aoi.grid.height
+    )
+    run_id = args.run_id or f"{_slug(aoi.name)}_{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
+    out_dir = config.RESULTS_DIR / run_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.source == "copernicus":
+        from .sources.copernicus import fetch_scenes
+
+        def fetch(period):
+            return fetch_scenes(aoi, period)
+    else:
+        from .sources.local_files import fetch_scenes as fetch_local
+
+        def fetch(period):
+            return fetch_local(aoi, period, args.inputs_dir)
+
+    composites, inputs_info = {}, {}
+    for key, period in (("before", before_p), ("after", after_p)):
+        with step(f"fetch {key} ({args.source})"):
+            stack = fetch(period)
+        with step(f"cloud mask + composite {key}"):
+            valid = valid_observations(stack)
+            comp = median_composite(stack, valid)
+            n_scenes = len(stack.dates)
+            del stack, valid
+            empty_share = check_coverage(comp, aoi_mask)
+            write_composite(comp, out_dir, f"composite_{key}")
+        composites[key] = comp
+        inputs_info[key] = {
+            "period": period.label,
+            "scenes": n_scenes,
+            "aoi_share_without_clear_obs": round(empty_share, 4),
+            "median_clear_obs": float(np.median(comp.count[aoi_mask])),
+        }
+        log.info("%s: %d scenes, %.1f%% of AOI without a clear observation", key, n_scenes, 100 * empty_share)
+
+    with step("indices"):
+        idx = {k: compute_indices(c.bands) for k, c in composites.items()}
+        for k, ind in idx.items():
+            write_geotiff(out_dir / f"indices_{k}.tif", list(ind.values()), aoi.grid, names=list(ind), nodata=float("nan"))
+
+    with step("forest mask (WorldCover 2021)"):
+        classes = landcover(aoi.grid)
+        forest = classes == config.WORLDCOVER_TREE_CLASS
+        write_geotiff(out_dir / "forest_before.tif", [forest & aoi_mask], aoi.grid, names=["forest_before"])
+
+    with step("threshold model"):
+        model = detect_loss(idx["before"]["NDVI"], idx["after"]["NDVI"], forest, aoi_mask, args.threshold)
+        write_geotiff(out_dir / "dndvi.tif", [model.dndvi], aoi.grid, names=["dNDVI"], nodata=float("nan"))
+
+    with step("vectorize + area"):
+        patches = polygonize(model.loss, aoi.grid, args.min_area_ha)
+        fc = to_feature_collection(patches, aoi.grid)
+        write_geotiff(out_dir / "loss_mask.tif", [patches.mask], aoi.grid, names=["loss"])
+        (out_dir / "polygons.geojson").write_text(json.dumps(fc), encoding="utf-8")
+    log.info("%d loss patches kept, %d below %.2f ha dropped", len(patches.polygons), patches.dropped, args.min_area_ha)
+
+    with step("map layers"):
+        _, bounds = write_layers(composites["before"], composites["after"], patches.mask, out_dir)
+
+    forest_area = mask_area_ha(forest & aoi_mask, aoi.grid)
+    params = {
+        **model.params,
+        "min_patch_ha": args.min_area_ha,
+        "patch_connectivity": config.PATCH_CONNECTIVITY,
+        "forest_mask": f"ESA WorldCover {config.WORLDCOVER_YEAR} class {config.WORLDCOVER_TREE_CLASS}",
+        "composite": "per-pixel median of SCL-clear observations",
+        "scl_invalid_classes": list(config.SCL_INVALID_CLASSES),
+        "source": args.source,
+    }
+    result = build_result(
+        run_id=run_id,
+        aoi_id=aoi.name,
+        period_before=before_p.label,
+        period_after=after_p.label,
+        forest_area_ha=forest_area,
+        loss_area_ha=patches.total_area_ha,
+        polygons=fc,
+        bounds=bounds,
+        model_version=model.version,
+        model_params=params,
+        warnings=warnings,
+    )
+    if errs := shape_errors(result):  # contract self-check; a failure here is a bug
+        raise RuntimeError(f"result.json does not match the contract: {errs}")
+    (out_dir / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    s = result["stats"]
+    log.info("forest %.1f ha, loss %.2f ha (%.3f%%)", s["forest_area_ha"], s["loss_area_ha"], s["loss_percent"])
+
+    if args.evaluate:
+        from .reference.hansen import label_years, load_hansen, loss_label
+        from .validation import evaluate
+
+        with step("Hansen GFC reference"):
+            hansen = load_hansen(aoi.grid)
+        with step("validation"):
+            y0, y1 = label_years(before_p, after_p)
+            label = loss_label(hansen.lossyear, y0, y1)
+            write_geotiff(out_dir / "hansen_loss.tif", [label & aoi_mask], aoi.grid, names=[f"hansen_loss_{y0}_{y1}"])
+            metrics = evaluate(patches.mask, model.loss, label, forest, aoi_mask, model.decidable, aoi.grid)
+            ref_warnings = []
+            if y1 > config.HANSEN_LAST_YEAR:
+                ref_warnings.append(
+                    f"Hansen {config.HANSEN_VERSION} covers loss up to {config.HANSEN_LAST_YEAR}; "
+                    f"labels for {config.HANSEN_LAST_YEAR + 1}..{y1} are missing."
+                )
+            tc = hansen.treecover2000 >= config.HANSEN_TREECOVER_MIN
+            metrics = {
+                "run_id": run_id,
+                "aoi_id": aoi.name,
+                "aoi_area_km2": round(aoi.area_km2, 3),
+                "period_before": before_p.label,
+                "period_after": after_p.label,
+                "pixel_size_m": config.PIXEL_SIZE_M,
+                "model": {"version": model.version, "params": params},
+                "inputs": inputs_info,
+                "reference": {
+                    "dataset": "Hansen/UMD/GLAD Global Forest Change",
+                    "version": hansen.version,
+                    "access": hansen.access,
+                    "loss_years": [y0, y1],
+                    "label_rule": f"lossyear in {y0}..{y1} (inclusive), nearest-neighbour 30 m -> 10 m",
+                    "forest_2000_ha": round(mask_area_ha(tc & aoi_mask, aoi.grid), 2),
+                    "forest_2000_rule": f"treecover2000 >= {config.HANSEN_TREECOVER_MIN}%",
+                    "warnings": ref_warnings,
+                },
+                "forest_before_ha": round(forest_area, 2),
+                **metrics,
+            }
+            (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+        for w in ref_warnings:
+            log.warning(w)
+        log.info(
+            "precision %s, recall %s, F1 %s, IoU %s (vs Hansen %d-%d)",
+            metrics["precision"], metrics["recall"], metrics["f1"], metrics["iou"], y0, y1,
+        )
+        if args.update_docs:
+            from .report import update_validation_doc
+
+            update_validation_doc([out_dir / "metrics.json"])
+            log.info("updated %s", config.VALIDATION_DOC)
+
+    log.info("results in %s", out_dir)
+    return out_dir
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)-7s %(message)s",
+        datefmt="%H:%M:%S",
+    )
+    for noisy in ("openeo", "rasterio", "urllib3", "googleapiclient", "fiona", "pyogrio"):
+        logging.getLogger(noisy).setLevel(logging.DEBUG if args.verbose else logging.WARNING)
+    if config.ENV_FILE.exists():
+        from dotenv import load_dotenv
+
+        load_dotenv(config.ENV_FILE, override=False)
+    try:
+        run(args)
+    except PipelineError as exc:
+        log.error("%s", exc)
+        return 2
+    except KeyboardInterrupt:
+        log.error("interrupted")
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
