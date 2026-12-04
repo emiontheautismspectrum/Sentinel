@@ -28,6 +28,8 @@ class SceneStack:
     scl: np.ndarray  # (T, H, W) uint8
     input_offset: int = 0  # BOA_ADD_OFFSET found in the inputs (0 or -1000), already removed
     warnings: list[str] = field(default_factory=list)  # e.g. dropped files; copied to result.json
+    offset_confirmed: bool = True  # input_offset confirmed independently (or explicit / backend)
+    offset_basis: str = "backend collection metadata"
 
     def __post_init__(self) -> None:
         t = len(self.dates)

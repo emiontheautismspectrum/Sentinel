@@ -256,6 +256,24 @@ def decide_auto(ev: FileEvidence) -> int | None:
     return ev.dark_target
 
 
+def is_confirmed(ev: FileEvidence, offset: int) -> bool:
+    """Offset confirmed independently: metadata present AND (values or clear water agree).
+
+    Values agree with -1000 when at most OFFSET_MAX_SHARE_BELOW of the clear visible
+    values are below DN 1000, and with 0 when at least NO_OFFSET_MIN_SHARE_BELOW are.
+    A file decided by clear water alone (no metadata) is not confirmed.
+    """
+    if ev.metadata is None or ev.metadata != offset:
+        return False
+    if ev.dark_target == offset:
+        return True
+    if ev.share_below is None:
+        return False
+    if offset == config.S2_BOA_ADD_OFFSET:
+        return ev.share_below <= config.OFFSET_MAX_SHARE_BELOW
+    return ev.share_below >= config.NO_OFFSET_MIN_SHARE_BELOW
+
+
 def _disagreement(ev: FileEvidence, value: int) -> str | None:
     """Why the evidence of a file disagrees with an offset given on the command line."""
     if ev.metadata is not None and ev.metadata != value:
@@ -272,10 +290,16 @@ class PeriodScaling:
     offset: int
     files: list[tuple[date, Path]]  # files kept
     warnings: list[str]
+    confirmed: bool  # offset confirmed independently (see is_confirmed), or given explicitly
+    basis: str  # how the offset was set, for metrics.json and error messages
 
 
 def resolve_period(
-    files: list[tuple[date, Path]], period: Period, local_offset: int | None = None, known_offset: int | None = None
+    files: list[tuple[date, Path]],
+    period: Period,
+    local_offset: int | None = None,
+    known_offset: int | None = None,
+    offset_flag: str = "--local-offset",
 ) -> PeriodScaling:
     """Offset and usable files of a period.
 
@@ -290,7 +314,7 @@ def resolve_period(
             if ev.dark_target is not None and ev.dark_target != known_offset:
                 raise PipelineError(f"{ev.path.name}: clear water in {config.DARK_TARGET_BAND} contradicts the "
                                     f"backend's offset {known_offset}.")
-        return PeriodScaling(known_offset, list(files), warnings)
+        return PeriodScaling(known_offset, list(files), warnings, True, "backend collection metadata")
 
     kept, dropped = [], []
     for d, p, ev in evidence:
@@ -304,9 +328,9 @@ def resolve_period(
         disagree = [(ev.path.name, why) for _, _, ev in kept if (why := _disagreement(ev, local_offset))]
         if disagree:
             name, why = disagree[0]
-            warnings.append(f"Period {period.label}: --local-offset {local_offset} disagrees with the evidence of "
+            warnings.append(f"Period {period.label}: {offset_flag} {local_offset} disagrees with the evidence of "
                             f"{len(disagree)} of {len(kept)} file(s), e.g. {name}: {why}.")
-        offset = local_offset
+        offset, confirmed, basis = local_offset, True, f"explicit {offset_flag}"
     else:
         decided = []
         for d, p, ev in kept:
@@ -324,15 +348,21 @@ def resolve_period(
                 + ", ".join(f"offset {o} e.g. {name}" for o, name in examples.items())
                 + f"); harmonize the inputs or {_HINT}."
             )
-        kept = [(d, p, None) for d, p, _ in decided]
         offset = found[0] if found else 0
+        evidence_of = {p: ev for _, p, ev in kept}
+        unconfirmed = [p.name for _, p, off in decided if not is_confirmed(evidence_of[p], off)]
+        confirmed = bool(decided) and not unconfirmed
+        basis = ("metadata confirmed by values or clear water" if confirmed else
+                 f"auto, not confirmed for {len(unconfirmed)} of {len(decided)} file(s) (e.g. {unconfirmed[0]})"
+                 if unconfirmed else "auto")
+        kept = [(d, p, None) for d, p, _ in decided]
 
     if dropped:
         warnings.append(f"Period {period.label}: dropped {len(dropped)} file(s): " + "; ".join(dropped))
     if not kept:
         raise PipelineError(f"Period {period.label}: no usable file left ({'; '.join(dropped)}); {_HINT}, "
                             "or add clear scenes.")
-    return PeriodScaling(offset, [(d, p) for d, p, _ in kept], warnings)
+    return PeriodScaling(offset, [(d, p) for d, p, _ in kept], warnings, confirmed, basis)
 
 
 # --------------------------------------------------------------------------- reading
@@ -403,15 +433,17 @@ def stack_from_files(
     period: Period,
     known_offset: int | None = None,
     local_offset: int | None = None,
+    offset_flag: str = "--local-offset",
 ) -> SceneStack:
     """Build a SceneStack from per-date GeoTIFFs (shared by both sources).
 
-    known_offset: CDSE output; local_offset: --local-offset (None = auto).
+    known_offset: CDSE output; local_offset: explicit offset (None = auto), given by
+    the command-line flag `offset_flag` (used in messages).
     """
     files = sorted(f for f in files if period.contains(f[0]))
     if not files:
         raise PipelineError(f"Period {period.label}: no Sentinel-2 scenes found.")
-    scaling = resolve_period(files, period, local_offset=local_offset, known_offset=known_offset)
+    scaling = resolve_period(files, period, local_offset=local_offset, known_offset=known_offset, offset_flag=offset_flag)
     for w in scaling.warnings:
         log.warning(w)
     grid = aoi.grid
@@ -426,11 +458,16 @@ def stack_from_files(
     return SceneStack(
         period=period, grid=grid, dates=[d for d, _ in scaling.files], bands=bands, scl=scl,
         input_offset=scaling.offset, warnings=scaling.warnings,
+        offset_confirmed=scaling.confirmed, offset_basis=scaling.basis,
     )
 
 
 def fetch_scenes(
-    aoi: AOI, period: Period, inputs_dir: Path = config.INPUTS_DIR, local_offset: int | None = None
+    aoi: AOI,
+    period: Period,
+    inputs_dir: Path = config.INPUTS_DIR,
+    local_offset: int | None = None,
+    offset_flag: str = "--local-offset",
 ) -> SceneStack:
     inputs_dir = Path(inputs_dir)
     if not inputs_dir.is_dir():
@@ -444,4 +481,4 @@ def fetch_scenes(
             log.warning("skipping %s: no date in the file name", path.name)
             continue
         files.append((day, path))
-    return stack_from_files(files, aoi, period, local_offset=local_offset)
+    return stack_from_files(files, aoi, period, local_offset=local_offset, offset_flag=offset_flag)

@@ -190,12 +190,11 @@ def test_repro7_tiny_float_values_are_refused_at_inspection(aoi, tmp_path, rng):
 
 
 # ---------------------------------------------------------------- 8. before/after offsets differ (+ test_reason)
-def test_repro8_correctly_tagged_cross_baseline_pair_is_refused_on_purpose(scenario, caplog):
-    """Kept as a deliberate refusal (owner's review M3: before/after must not disagree).
-
-    Each period alone is consistent and harmonized; only the pair is refused, with a
-    message that names the two scalings. See README "Known limits".
-    """
+def test_repro8_confirmed_cross_baseline_pair_is_accepted(scenario):
+    """The reviewer's scenario (baseline 03.01 before, 05.10 + raw DN after) used to be
+    refused. Since the owner's decision of 2026-12-04 it is accepted, because each
+    period's offset is confirmed on its own (metadata + values / clear water).
+    Reflectance checks: tests/test_cross_baseline.py."""
     sc = scenario()
     for path in sc.inputs.glob("S2_2023*.tif"):
         with rasterio.open(path, "r+") as dst:
@@ -207,7 +206,6 @@ def test_repro8_correctly_tagged_cross_baseline_pair_is_refused_on_purpose(scena
             dst.update_tags(PROCESSING_BASELINE="05.10")
     before = local_files.fetch_scenes(sc.aoi, S23, sc.inputs)
     after = local_files.fetch_scenes(sc.aoi, S24, sc.inputs)
-    assert (before.input_offset, after.input_offset) == (0, -1000)  # each period resolved correctly
-    assert sc.cli(SUMMER_23, SUMMER_24, "--run-id", "x") == 2
-    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
-    assert len(errors) == 1 and "different reflectance scaling" in errors[0] and "0 vs -1000" in errors[0]
+    assert (before.input_offset, after.input_offset) == (0, -1000)
+    assert before.offset_confirmed and after.offset_confirmed
+    assert sc.cli(SUMMER_23, SUMMER_24, "--run-id", "x") == 0

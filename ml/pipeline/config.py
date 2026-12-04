@@ -70,6 +70,9 @@ LOCAL_OFFSET_DEFAULT = "auto"
 OFFSET_DETECT_BANDS = ("B02", "B03", "B04")
 OFFSET_DETECT_DN = 1000
 OFFSET_MAX_SHARE_BELOW = 0.001
+# Positive evidence of NO offset (used only to confirm a 0 tag): at least this share
+# of clear visible values below DN 1000 (vegetation, water, shadow without offset).
+NO_OFFSET_MIN_SHARE_BELOW = 0.01
 OFFSET_DETECT_MIN_PIXELS = 1000  # fewer clear visible values: the file cannot be judged
 # Evidence 2, dark target: the 10th percentile of B12 over clear water (SCL 6). Water is
 # near 0 in SWIR, so it is < 1000 without the offset and >= 1000 with it. B12, not B08:
