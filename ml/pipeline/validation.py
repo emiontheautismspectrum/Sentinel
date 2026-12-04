@@ -46,24 +46,41 @@ def evaluate(
     aoi_mask: np.ndarray,
     decidable: np.ndarray,
     grid: Grid,
+    labels_available: bool = True,
 ) -> dict:
-    """Metrics for the final mask (after the minimum-area filter) and the raw mask."""
+    """Metrics for the final mask (after the minimum-area filter) and the raw mask.
+
+    With labels_available=False (label window entirely beyond the Hansen version)
+    nothing is compared: the confusion matrix, scores and Hansen areas are None.
+    """
     domain = decidable & forest & aoi_mask
     forest_aoi = forest & aoi_mask
+    domain_info = {
+        "description": "AOI & WorldCover tree cover & NDVI valid in both periods",
+        "pixels": int(np.count_nonzero(domain)),
+        "area_ha": round(mask_area_ha(domain, grid), 2),
+        "forest_pixels_without_data": int(np.count_nonzero(forest_aoi & ~decidable)),
+    }
+    pipeline_ha = round(mask_area_ha(pred & domain, grid), 2)
+    if not labels_available:
+        none_scores = {"precision": None, "recall": None, "f1": None, "iou": None}
+        return {
+            "domain": domain_info,
+            "confusion_matrix": None,
+            **none_scores,
+            "before_min_area_filter": None,
+            "loss_area_ha": {"pipeline": pipeline_ha, "hansen_in_domain": None,
+                             "hansen_in_forest_mask": None, "hansen_in_aoi": None},
+        }
     cm = confusion(pred, label, domain)
     cm_raw = confusion(pred_raw, label, domain)
     return {
-        "domain": {
-            "description": "AOI & WorldCover tree cover & NDVI valid in both periods",
-            "pixels": int(np.count_nonzero(domain)),
-            "area_ha": round(mask_area_ha(domain, grid), 2),
-            "forest_pixels_without_data": int(np.count_nonzero(forest_aoi & ~decidable)),
-        },
+        "domain": domain_info,
         "confusion_matrix": cm,
         **scores(cm),
         "before_min_area_filter": {"confusion_matrix": cm_raw, **scores(cm_raw)},
         "loss_area_ha": {
-            "pipeline": round(mask_area_ha(pred & domain, grid), 2),
+            "pipeline": pipeline_ha,
             "hansen_in_domain": round(mask_area_ha(label & domain, grid), 2),
             "hansen_in_forest_mask": round(mask_area_ha(label & forest_aoi, grid), 2),
             "hansen_in_aoi": round(mask_area_ha(label & aoi_mask, grid), 2),

@@ -250,7 +250,7 @@ def _run_steps(args, aoi, aoi_mask, before_p, after_p, run_id: str, out_dir: Pat
     log.info("forest %.1f ha, loss %.2f ha (%.3f%%)", s["forest_area_ha"], s["loss_area_ha"], s["loss_percent"])
 
     if args.evaluate:
-        from .reference.hansen import label_years, load_hansen, loss_label
+        from .reference.hansen import label_coverage, label_years, load_hansen, loss_label
         from .validation import evaluate
 
         with step("Hansen GFC reference"):
@@ -259,13 +259,12 @@ def _run_steps(args, aoi, aoi_mask, before_p, after_p, run_id: str, out_dir: Pat
             y0, y1 = label_years(before_p, after_p)
             label = loss_label(hansen.lossyear, y0, y1)
             write_geotiff(out_dir / "hansen_loss.tif", [label & aoi_mask], aoi.grid, names=[f"hansen_loss_{y0}_{y1}"])
-            metrics = evaluate(patches.mask, model.loss, label, forest, aoi_mask, model.decidable, aoi.grid)
-            ref_warnings = []
-            if y1 > config.HANSEN_LAST_YEAR:
-                ref_warnings.append(
-                    f"Hansen {config.HANSEN_VERSION} covers loss up to {config.HANSEN_LAST_YEAR}; "
-                    f"labels for {config.HANSEN_LAST_YEAR + 1}..{y1} are missing."
-                )
+            coverage, coverage_msg = label_coverage(y0, y1)
+            metrics = evaluate(
+                patches.mask, model.loss, label, forest, aoi_mask, model.decidable, aoi.grid,
+                labels_available=coverage != "none",
+            )
+            ref_warnings = [coverage_msg] if coverage_msg else []
             tc = hansen.treecover2000 >= config.HANSEN_TREECOVER_MIN
             metrics = {
                 "run_id": run_id,
@@ -282,6 +281,8 @@ def _run_steps(args, aoi, aoi_mask, before_p, after_p, run_id: str, out_dir: Pat
                     "access": hansen.access,
                     "loss_years": [y0, y1],
                     "label_rule": f"lossyear in {y0}..{y1} (midpoint years of the two periods, inclusive), nearest-neighbour 30 m -> 10 m",
+                    "last_year": config.HANSEN_LAST_YEAR,
+                    "label_coverage": coverage,
                     "forest_2000_ha": round(mask_area_ha(tc & aoi_mask, aoi.grid), 2),
                     "forest_2000_rule": f"treecover2000 >= {config.HANSEN_TREECOVER_MIN}%",
                     "warnings": ref_warnings,

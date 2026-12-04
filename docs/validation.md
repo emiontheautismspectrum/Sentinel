@@ -28,6 +28,10 @@ independent reference, and what the numbers can and cannot tell.
    Oct 2022-Mar 2023 vs Oct 2023-Mar 2024 -> 2022 or 2023). `--evaluate` refuses
    periods longer than 12 months, because Hansen labels are annual. Hansen is
    resampled from 30 m to the 10 m pipeline grid with nearest neighbour.
+   The last Hansen loss year comes from `config.HANSEN_LAST_YEAR` (2025 for
+   v1.13). If the window reaches past it, the row is marked "labels incomplete
+   (lower bound)": Hansen loss and precision can only be too low, and recall is
+   not reliable. If the whole window is past it, nothing is compared.
 4. **Evaluation domain.** Only pixels inside the AOI, inside the WorldCover forest
    mask, and with a valid NDVI in both periods. Forest pixels without a cloud-free
    observation are excluded and counted separately (`forest_pixels_without_data`).

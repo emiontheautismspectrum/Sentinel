@@ -66,6 +66,26 @@ def label_years(before: Period, after: Period) -> tuple[int, int]:
     return before.midpoint.year, after.midpoint.year
 
 
+def label_coverage(year_from: int, year_to: int, last_year: int = config.HANSEN_LAST_YEAR) -> tuple[str, str | None]:
+    """How much of the label window the Hansen version covers.
+
+    Returns ("complete" | "partial" | "none", warning text or None).
+    """
+    version = config.HANSEN_VERSION
+    if year_to <= last_year:
+        return "complete", None
+    if year_from > last_year:
+        return "none", (
+            f"Hansen {version} has loss years up to {last_year}; the whole label window "
+            f"{year_from}-{year_to} is later, so precision, recall, F1 and IoU are not computed."
+        )
+    missing = str(last_year + 1) if year_to == last_year + 1 else f"{last_year + 1}-{year_to}"
+    return "partial", (
+        f"Hansen {version} has loss years up to {last_year}; labels for {missing} are missing, so the "
+        "Hansen loss area and precision are lower bounds and recall is not reliable."
+    )
+
+
 def loss_label(lossyear: np.ndarray, year_from: int, year_to: int) -> np.ndarray:
     """True where Hansen loss year is within [year_from, year_to]."""
     lo, hi = year_from - 2000, year_to - 2000

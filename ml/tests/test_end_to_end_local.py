@@ -140,7 +140,29 @@ def test_cli_end_to_end_local(scenario):
     assert metrics["confusion_matrix"] == expected
     assert expected["tp"] > 0 and expected["fp"] > 0 and expected["fn"] > 0
     assert metrics["reference"]["loss_years"] == [2023, 2024]
+    assert metrics["reference"]["label_coverage"] == "complete" and metrics["reference"]["warnings"] == []
     assert result["stats"]["forest_area_ha"] == pytest.approx(domain.sum() / 100, abs=0.01)
+
+
+def test_partly_uncovered_label_window_is_flagged(scenario):
+    sc = scenario(year_before=2025, year_after=2026, hansen_year=2025)
+    assert sc.cli("2025-06-01/2025-08-31", "2026-06-01/2026-08-31", "--evaluate", "--run-id", "partial") == 0
+    m = json.loads((sc.results / "partial" / "metrics.json").read_text())
+    assert m["reference"]["loss_years"] == [2025, 2026] and m["reference"]["label_coverage"] == "partial"
+    assert m["precision"] is not None and m["confusion_matrix"]["tp"] > 0
+    (warning,) = m["reference"]["warnings"]
+    assert "labels for 2026 are missing" in warning and "lower bound" in warning and ".." not in warning
+
+
+def test_label_window_beyond_coverage_computes_no_scores(scenario):
+    sc = scenario(year_before=2026, year_after=2027, hansen_year=2025)
+    assert sc.cli("2026-06-01/2026-08-31", "2027-06-01/2027-08-31", "--evaluate", "--run-id", "none") == 0
+    m = json.loads((sc.results / "none" / "metrics.json").read_text())
+    assert m["reference"]["label_coverage"] == "none"
+    assert m["confusion_matrix"] is None and m["before_min_area_filter"] is None
+    assert all(m[k] is None for k in ("precision", "recall", "f1", "iou"))
+    assert m["loss_area_ha"]["pipeline"] == pytest.approx(16.0) and m["loss_area_ha"]["hansen_in_domain"] is None
+    assert "not computed" in m["reference"]["warnings"][0]
 
 
 def test_existing_run_folder_is_refused_and_kept(scenario):
