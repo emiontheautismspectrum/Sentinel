@@ -79,8 +79,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--min-area-ha", type=float, default=config.MIN_PATCH_HA, help="drop patches smaller than this")
     p.add_argument("--run-id", default=None, help="output folder name, letters/digits/_/- (default: <aoi>_<UTC time>)")
     p.add_argument("--overwrite", action="store_true", help="replace an existing output folder with the same run id")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--non-interactive", dest="non_interactive", action="store_true", default=None,
+        help="never start a browser login; openEO needs OPENEO_AUTH_CLIENT_ID/SECRET (default when stdin is not a TTY)",
+    )
+    mode.add_argument("--interactive", dest="non_interactive", action="store_false", help="allow the browser login")
     p.add_argument("-v", "--verbose", action="store_true", help="debug logging")
     args = p.parse_args(argv)
+    if args.non_interactive is None:
+        args.non_interactive = not _stdin_is_tty()
     if args.update_docs and not args.evaluate:
         p.error("--update-docs needs --evaluate")
     if args.run_id is not None and not _RUN_ID_RE.match(args.run_id):
@@ -89,6 +97,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
+
+
+def _stdin_is_tty() -> bool:
+    try:
+        return sys.stdin is not None and sys.stdin.isatty()
+    except (AttributeError, ValueError):  # closed or replaced stdin
+        return False
 
 
 def _slug(text: str) -> str:
@@ -147,7 +162,7 @@ def _run_steps(args, aoi, aoi_mask, before_p, after_p, run_id: str, out_dir: Pat
         from .sources.copernicus import fetch_scenes
 
         def fetch(period):
-            return fetch_scenes(aoi, period)
+            return fetch_scenes(aoi, period, non_interactive=args.non_interactive)
     else:
         from .sources.local_files import fetch_scenes as fetch_local
 

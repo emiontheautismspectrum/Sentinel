@@ -35,6 +35,12 @@ Copy `ml/.env.example` to `ml/.env` (gitignored) and fill in what you need.
     (OIDC client credentials flow; CDSE documents registering personal OAuth
     clients in the dashboard at https://shapps.dataspace.copernicus.eu/dashboard).
     `OPENEO_AUTH_PROVIDER_ID` is only needed for a non-default provider.
+  - `--non-interactive` (the default when stdin is not a terminal, e.g. a
+    scheduled job or a backend worker) never starts a browser login: without
+    both client variables the run stops at once with a clear error. Setting only
+    one of the two variables is always an error. Use `--interactive` to allow the
+    browser login or a stored refresh token from a non-terminal shell. Runs whose
+    Sentinel-2 data is already cached need no credentials at all.
 - **Google Earth Engine (optional).** Set `EE_PROJECT` to your Cloud project and run
   `earthengine authenticate` once. Then Hansen GFC is read through Earth Engine;
   without it the public Hansen tiles are downloaded directly. ESA WorldCover is

@@ -16,7 +16,9 @@ Authentication (credentials from ml/.env or the environment, never from code):
   flow (non-interactive; optional OPENEO_AUTH_PROVIDER_ID);
 - otherwise interactive OIDC: a stored refresh token is used if present, else the
   device code flow prints a login URL. The refresh token is kept by the openeo
-  client in its own config folder, so later runs do not ask again.
+  client in its own config folder, so later runs do not ask again;
+- non-interactive runs (--non-interactive, the default when stdin is not a TTY)
+  never start a login: without both client variables they fail at once.
 """
 
 from __future__ import annotations
@@ -55,15 +57,39 @@ def cache_key(aoi: AOI, period: Period, url: str) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
 
-def connect():
+def auth_method(non_interactive: bool) -> str:
+    """Decide how to log in, before any network call.
+
+    - both OPENEO_AUTH_CLIENT_ID and OPENEO_AUTH_CLIENT_SECRET set -> "client_credentials";
+    - only one of them set -> error (always: it is a broken configuration);
+    - none set -> "interactive" (refresh token or device login), but in
+      non-interactive mode this is an error instead of a login prompt.
+    """
+    cid = (os.environ.get("OPENEO_AUTH_CLIENT_ID") or "").strip()
+    secret = (os.environ.get("OPENEO_AUTH_CLIENT_SECRET") or "").strip()
+    if bool(cid) != bool(secret):
+        missing = "OPENEO_AUTH_CLIENT_SECRET" if cid else "OPENEO_AUTH_CLIENT_ID"
+        raise PipelineError(f"openEO client credentials are half-set: {missing} is empty. Set both in ml/.env, or neither.")
+    if cid:
+        return "client_credentials"
+    if non_interactive:
+        raise PipelineError(
+            "Non-interactive run and no openEO client credentials: set OPENEO_AUTH_CLIENT_ID and "
+            "OPENEO_AUTH_CLIENT_SECRET in ml/.env, or pass --interactive to log in through the browser."
+        )
+    return "interactive"
+
+
+def connect(non_interactive: bool = False):
     """Open an authenticated openEO connection or raise PipelineError."""
     import openeo
     from openeo.rest import OpenEoApiError, OpenEoClientException
 
+    method = auth_method(non_interactive)  # fails fast, before any login attempt
     url = os.environ.get("OPENEO_URL") or config.OPENEO_URL
     try:
         con = openeo.connect(url)
-        if os.environ.get("OPENEO_AUTH_CLIENT_ID") and os.environ.get("OPENEO_AUTH_CLIENT_SECRET"):
+        if method == "client_credentials":
             # Reads OPENEO_AUTH_CLIENT_ID / _CLIENT_SECRET / _PROVIDER_ID from the environment.
             con.authenticate_oidc_client_credentials()
         else:
@@ -113,11 +139,11 @@ def _log_job_errors(job) -> None:
         log.debug("could not fetch job logs: %s", exc)
 
 
-def download(aoi: AOI, period: Period, out_dir: Path) -> list[tuple[date, Path]]:
+def download(aoi: AOI, period: Period, out_dir: Path, non_interactive: bool = False) -> list[tuple[date, Path]]:
     """Run the batch job and download one GeoTIFF per date into out_dir."""
     from openeo.rest import JobFailedException, OpenEoClientException
 
-    con = connect()
+    con = connect(non_interactive)
     tmp = out_dir.with_name(out_dir.name + ".partial")
     shutil.rmtree(tmp, ignore_errors=True)  # leftovers of an interrupted download
     job = None
@@ -143,7 +169,10 @@ def download(aoi: AOI, period: Period, out_dir: Path) -> list[tuple[date, Path]]
     return _scene_files(out_dir)
 
 
-def fetch_scenes(aoi: AOI, period: Period, cache_dir: Path = config.CACHE_DIR) -> SceneStack:
+def fetch_scenes(
+    aoi: AOI, period: Period, cache_dir: Path = config.CACHE_DIR, non_interactive: bool = False
+) -> SceneStack:
+    """Scenes for the period; cached downloads need no credentials."""
     url = os.environ.get("OPENEO_URL") or config.OPENEO_URL
     folder = cache_dir / "s2" / cache_key(aoi, period, url)
     done_flag = folder / "cache_meta.json"  # written only after a complete, checked download
@@ -152,7 +181,7 @@ def fetch_scenes(aoi: AOI, period: Period, cache_dir: Path = config.CACHE_DIR) -
         files = _scene_files(folder)
     else:
         t0 = time.perf_counter()
-        files = download(aoi, period, folder)
+        files = download(aoi, period, folder, non_interactive)
         done_flag.write_text(
             json.dumps(
                 {
