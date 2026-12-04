@@ -388,8 +388,9 @@ confidence intervals, excluding "unsure" points (and counting them).
 
 ## AI assistance
 
-Significant AI-generated parts: the code in `ml/pipeline/`, the tests in
-`ml/tests/`, this README and `docs/validation.md` were generated with Claude Code
+Significant AI-generated parts: the code in `ml/pipeline/`, `ml/training/`,
+`ml/tools/` and `ml/validation/`, the tests in `ml/tests/`, this README and
+`docs/validation.md` were generated with Claude Code
 (Claude Opus 5.5) from the team's written brief, which fixed the method, the
 stack, the steps and the output contract. The team reviews it and must be able to
 explain every step listed above.
