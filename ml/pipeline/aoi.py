@@ -70,6 +70,7 @@ class AOI:
     epsg: int
     area_km2: float
     grid: Grid
+    warnings: tuple[str, ...] = ()
 
     def hash(self) -> str:
         """Hash of the geometry (rounded to ~1 cm) and grid; used in cache keys."""
@@ -138,6 +139,14 @@ def load_aoi(path: str | Path, max_area_km2: float = config.AOI_MAX_AREA_KM2) ->
         raise PipelineError("AOI coordinates are not longitude/latitude in EPSG:4326.")
 
     centroid = geom.centroid
+    warnings: list[str] = []
+    (lat_lo, lat_hi), (lon_lo, lon_hi) = config.AOI_EXPECTED_LAT, config.AOI_EXPECTED_LON
+    if not (lat_lo <= centroid.y <= lat_hi and lon_lo <= centroid.x <= lon_hi):
+        warnings.append(
+            f"AOI centroid (lon {centroid.x:.4f}, lat {centroid.y:.4f}) is outside the expected region "
+            f"(lat {lat_lo:g}..{lat_hi:g}, lon {lon_lo:g}..{lon_hi:g}); check for swapped coordinates "
+            "(GeoJSON order is longitude, latitude)."
+        )
     epsg = utm_epsg(centroid.x, centroid.y)
     to_utm = Transformer.from_crs("EPSG:4326", f"EPSG:{epsg}", always_xy=True).transform
     geom_utm = shapely.transform(geom, to_utm, interleaved=False)
@@ -158,29 +167,54 @@ def load_aoi(path: str | Path, max_area_km2: float = config.AOI_MAX_AREA_KM2) ->
             f"AOI bounding box is {bbox_km2:.1f} km2, above the limit of {config.AOI_MAX_BBOX_KM2:g} km2; "
             "imagery is downloaded for the whole box, so split long or diagonal AOIs."
         )
-    return AOI(name=name, geometry_wgs84=geom, geometry_utm=geom_utm, epsg=epsg, area_km2=area_km2, grid=grid)
+    return AOI(
+        name=name, geometry_wgs84=geom, geometry_utm=geom_utm, epsg=epsg, area_km2=area_km2, grid=grid,
+        warnings=tuple(warnings),
+    )
 
 
-def _extract_single_geometry(data: dict, path: Path) -> tuple[dict, dict]:
-    kind = data.get("type") if isinstance(data, dict) else None
+def _extract_single_geometry(data, path: Path) -> tuple[dict, dict]:
+    """(geometry, properties) of the one polygon in a GeoJSON object; one-line errors only."""
+    if not isinstance(data, dict):
+        raise PipelineError(f"AOI file {path.name} must contain a GeoJSON object, not a {type(data).__name__}.")
+    kind = data.get("type")
     if kind == "FeatureCollection":
-        feats = data.get("features") or []
+        feats = data.get("features")
+        if not isinstance(feats, list):
+            raise PipelineError(f"AOI file {path.name}: 'features' of the FeatureCollection must be a list.")
         if len(feats) != 1:
             raise PipelineError(f"AOI FeatureCollection must contain exactly one feature, found {len(feats)} in {path}.")
-        return feats[0].get("geometry") or {}, feats[0].get("properties") or {}
+        return _feature_parts(feats[0], path)
     if kind == "Feature":
-        return data.get("geometry") or {}, data.get("properties") or {}
+        return _feature_parts(data, path)
     if kind in ("Polygon", "MultiPolygon"):
         return data, {}
     raise PipelineError(f"Unsupported GeoJSON type {kind!r} in {path}; expected a Polygon feature.")
 
 
+def _feature_parts(feature, path: Path) -> tuple[dict, dict]:
+    if not isinstance(feature, dict) or feature.get("type") != "Feature":
+        raise PipelineError(f"AOI file {path.name}: the feature is not a GeoJSON Feature object.")
+    geometry = feature.get("geometry")
+    if not isinstance(geometry, dict):
+        raise PipelineError(f"AOI file {path.name}: the feature has no geometry object.")
+    properties = feature.get("properties")
+    if properties is None:
+        properties = {}
+    if not isinstance(properties, dict):
+        raise PipelineError(f"AOI file {path.name}: feature 'properties' must be an object or null.")
+    return geometry, properties
+
+
 def _check_crs(data: dict, path: Path) -> None:
     """RFC 7946 GeoJSON is always EPSG:4326; reject files that declare another CRS."""
-    crs = data.get("crs") if isinstance(data, dict) else None
-    if not crs:
+    crs = data.get("crs")
+    if crs is None:
         return
-    name = str((crs.get("properties") or {}).get("name", ""))
+    props = crs.get("properties") if isinstance(crs, dict) else None
+    if not isinstance(props, dict):
+        raise PipelineError(f"AOI file {path.name}: malformed 'crs' member (expected {{\"properties\": {{\"name\": ...}}}}).")
+    name = str(props.get("name", ""))
     if name and not any(tag in name for tag in ("4326", "CRS84")):
         raise PipelineError(f"AOI must be in EPSG:4326, but {path} declares CRS {name!r}.")
 

@@ -146,6 +146,9 @@ def run(args: argparse.Namespace) -> Path:
     log.info(
         "AOI %s: %.2f km2, EPSG:%d, grid %dx%d px", aoi.name, aoi.area_km2, aoi.epsg, aoi.grid.width, aoi.grid.height
     )
+    for msg in aoi.warnings:
+        log.warning(msg)
+        warnings.append(msg)
     run_id = args.run_id or f"{_slug(aoi.name)}_{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
     final_dir = config.RESULTS_DIR / run_id
     with staged_output(final_dir, args.overwrite) as out_dir:

@@ -155,3 +155,40 @@ def test_forest_mask_age_warning(before, warns):
     assert (msg is not None) is warns
     if warns:
         assert "WorldCover 2021" in msg
+
+
+_SQ = [[[69, 41], [69.01, 41], [69.01, 41.01], [69, 41.01], [69, 41]]]
+
+
+@pytest.mark.parametrize("data,match", [
+    ({"type": "FeatureCollection", "features": ["x"]}, "not a GeoJSON Feature"),
+    ({"type": "FeatureCollection", "features": {"a": 1}}, "must be a list"),
+    ({"type": "Feature", "properties": "x", "geometry": {"type": "Polygon", "coordinates": _SQ}}, "properties"),
+    ({"type": "Feature", "properties": {}, "geometry": None}, "no geometry"),
+    ({"type": "Polygon", "coordinates": _SQ, "crs": "EPSG:4326"}, "malformed 'crs'"),
+    ({"type": "Polygon", "coordinates": _SQ, "crs": {"type": "name", "properties": "x"}}, "malformed 'crs'"),
+    ([], "GeoJSON object"),
+])
+def test_malformed_aoi_gives_one_line_error(tmp_path, data, match):
+    p = tmp_path / "bad.geojson"
+    p.write_text(json.dumps(data))
+    with pytest.raises(PipelineError, match=match):
+        load_aoi(p)
+
+
+def test_malformed_aoi_through_cli_is_one_log_line(tmp_path, caplog):
+    from pipeline import run
+
+    p = tmp_path / "bad.geojson"
+    p.write_text(json.dumps({"type": "FeatureCollection", "features": ["x"]}))
+    assert run.main(["--aoi", str(p), "--before", "2023-06-01/2023-08-31", "--after", "2024-06-01/2024-08-31"]) == 2
+    errors = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1 and errors[0].exc_info is None
+
+
+def test_swapped_coordinates_warn(tmp_path):
+    # Tashkent-area square with lon/lat swapped: lon 41.6, lat 69.9
+    swapped = load_aoi(_write(tmp_path, _square(41.6, 69.9, 0.02), name="swapped.geojson"))
+    assert len(swapped.warnings) == 1 and "swapped" in swapped.warnings[0]
+    normal = load_aoi(_write(tmp_path, _square(69.9, 41.6, 0.02), name="ok.geojson"))
+    assert normal.warnings == ()

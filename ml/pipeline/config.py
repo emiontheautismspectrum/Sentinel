@@ -30,6 +30,10 @@ AOI_MAX_AREA_KM2 = 100.0
 # The download and all arrays are sized by the AOI's bounding box, so it is limited
 # too (a long diagonal strip can have a small area but a huge bbox).
 AOI_MAX_BBOX_KM2 = 2 * AOI_MAX_AREA_KM2
+# Expected region of AOI centroids (Uzbekistan and neighbours, generous). Outside it
+# the run only warns: the usual cause is swapped longitude/latitude.
+AOI_EXPECTED_LAT = (30.0, 50.0)
+AOI_EXPECTED_LON = (50.0, 90.0)
 PIXEL_SIZE_M = 10.0  # pipeline grid resolution (Sentinel-2 10 m bands)
 
 # --------------------------------------------------------------------------- Sentinel-2 L2A
