@@ -275,7 +275,7 @@ class PrefetchingHTTPReader(io.RawIOBase):
         super().close()
 
 
-def stream_members(split: str, wanted: set[str], dest_root: Path) -> dict:
+def stream_members(split: str, wanted: set[str], dest_root: Path, workers: int = config.UKR_STREAM_WORKERS) -> dict:
     """Stream the split's archive and write every member in `wanted` under dest_root.
     Stops as soon as all wanted members are written. Returns stream statistics."""
     url = hf_url(config.UKR_ARCHIVES[split])
@@ -284,8 +284,7 @@ def stream_members(split: str, wanted: set[str], dest_root: Path) -> dict:
     if not todo:
         stats.update(bytes_streamed=0, complete=True)
         return stats
-    raw = PrefetchingHTTPReader(url, config.UKR_STREAM_CHUNK_MB << 20, config.UKR_STREAM_WORKERS,
-                                config.UKR_HTTP_RETRIES)
+    raw = PrefetchingHTTPReader(url, config.UKR_STREAM_CHUNK_MB << 20, workers, config.UKR_HTTP_RETRIES)
     stats["archive_bytes"] = raw.size
     t0 = time.time()
     last_report = 0
@@ -342,7 +341,7 @@ def sha256(path: Path) -> str:
 
 
 # --------------------------------------------------------------------------- main
-def fetch_split(split: str, root: Path = config.UKR_DIR) -> dict:
+def fetch_split(split: str, root: Path = config.UKR_DIR, workers: int = config.UKR_STREAM_WORKERS) -> dict:
     session = requests.Session()
     meta = load_metadata(root, session)
     loose = None
@@ -364,7 +363,7 @@ def fetch_split(split: str, root: Path = config.UKR_DIR) -> dict:
         verify_tiles = all_ids[: config.UKR_VERIFY_B_TILES]
         wanted |= {f"{split}/B/{t}_{config.UKR_PERIOD}_B.tif" for t in verify_tiles}
         wanted |= {f"{split}/A/{t}_{config.UKR_SECOND_PERIOD}_A.tif" for t in verify_tiles}
-    stats = stream_members(split, wanted, root)
+    stats = stream_members(split, wanted, root, workers)
 
     for r in chosen:
         if r.label_source == "loose" and not (root / r.label).exists():
@@ -411,12 +410,13 @@ def fetch_split(split: str, root: Path = config.UKR_DIR) -> dict:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--split", choices=SPLITS, required=True)
+    p.add_argument("--workers", type=int, default=config.UKR_STREAM_WORKERS, help="parallel HTTP range requests")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
     try:
-        fetch_split(args.split)
+        fetch_split(args.split, workers=args.workers)
     except PipelineError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

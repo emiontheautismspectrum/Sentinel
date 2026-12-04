@@ -89,8 +89,13 @@ def render_table(metrics: list[dict]) -> str:
 
 
 def collect_metrics(results_dir: Path = config.RESULTS_DIR) -> list[Path]:
-    """metrics.json of every finished run (staging folders start with a dot and are skipped)."""
-    return [p for p in sorted(results_dir.glob("*/metrics.json")) if not p.parent.name.startswith(".")]
+    """metrics.json of every finished run (staging folders start with a dot and are skipped).
+
+    Model-comparison runs `<aoi>__<model>` of stage 2 are reported per level by
+    `python -m training.report`, not in this table.
+    """
+    return [p for p in sorted(results_dir.glob("*/metrics.json"))
+            if not p.parent.name.startswith(".") and "__" not in p.parent.name]
 
 
 def _aoi_properties(path: Path) -> dict:
