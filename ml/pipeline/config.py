@@ -186,7 +186,12 @@ UKR_MAX_STORED_GB = 10.0
 # window, calibration probes per archive part, windows per id bin at most.
 UKR_WINDOW_MB = 30
 UKR_PROBE_MB = 8
-UKR_CALIBRATION_PROBES = 8
+UKR_CALIBRATION_PROBES = 0  # windows themselves refine the member -> offset map
+# Range requests in 1 MiB chunks over parallel connections; a chunk with no bytes for
+# UKR_READ_TIMEOUT_S seconds is dropped and retried (the CDN link stalls at times).
+UKR_RANGE_CHUNK_MB = 1
+UKR_RANGE_WORKERS = 8
+UKR_READ_TIMEOUT_S = 4.0
 UKR_MAX_WINDOWS_PER_BIN = 5
 # Tile ids are ordered by region (dataset card + metadata), so equal-width id bins
 # stand in for regions; every bin gets the same tile quota.

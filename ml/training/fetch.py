@@ -275,7 +275,9 @@ def calibrate(loc: Locator, first: int, last: int, budget: Budget, split: str) -
 
 
 # --------------------------------------------------------------------------- main logic
-def fetch_split(split: str, root: Path = config.UKR_DIR, seed: int = config.RANDOM_SEED) -> dict:
+def fetch_split(split: str, root: Path = config.UKR_DIR, seed: int = config.RANDOM_SEED,
+                until: float | None = None) -> dict:
+    """Fetch one split; `until` (epoch seconds) stops reading windows after that time."""
     session = requests.Session()
     budget = Budget(root)
     meta = load_metadata(root, session, budget)
@@ -313,47 +315,61 @@ def fetch_split(split: str, root: Path = config.UKR_DIR, seed: int = config.RAND
     # 2. windows from the archive, bin by bin
     order = archive_order(meta, split)
     n_images = sum(1 for n in order if "/label/" not in n)
-    arc = RemoteArchive(hf_url(config.UKR_ARCHIVES[split]), retries=config.UKR_HTTP_RETRIES).open()
+    arc = RemoteArchive(hf_url(config.UKR_ARCHIVES[split]), retries=config.UKR_HTTP_RETRIES,
+                        chunk=config.UKR_RANGE_CHUNK_MB << 20, workers=config.UKR_RANGE_WORKERS,
+                        read_timeout=config.UKR_READ_TIMEOUT_S).open()
     loc = Locator(arc, order, n_images)
     part = [loc.index[getattr(r, from_archive[0])] for r in cands]
-    calibrate(loc, min(part), max(part), budget, split)
     windows = []
-    capped = False
-    for b in bins:
-        if capped:
-            break
-        in_bin = [r for r in cands if r.id_bin == b]
-        tries = 0
-        while sum(1 for t in usable if by_tile[t].id_bin == b) < quota and tries < config.UKR_MAX_WINDOWS_PER_BIN:
-            todo = [r for r in in_bin if r.tile not in usable]
-            if not todo:
+    stop = ""
+
+    def have(b: int) -> int:
+        return sum(1 for t in usable if by_tile[t].id_bin == b)
+
+    tries = {b: 0 for b in bins}
+    try:
+        if any(have(b) < quota for b in bins) and config.UKR_CALIBRATION_PROBES:
+            calibrate(loc, min(part), max(part), budget, split)
+        # Round robin over the bins, one window per bin and round: if the run is cut
+        # short (cap or deadline), every region still has some tiles.
+        while not stop:
+            need = [b for b in bins if have(b) < quota and tries[b] < config.UKR_MAX_WINDOWS_PER_BIN
+                    and any(r.tile not in usable for r in cands if r.id_bin == b)]
+            if not need:
                 break
-            anchor = todo[int(rng.integers(len(todo)))]
-            tries += 1
-            try:
+            for b in need:
+                if until is not None and time.time() > until:
+                    stop = "deadline"
+                    break
+                in_bin = [r for r in cands if r.id_bin == b]
+                todo = [r for r in in_bin if r.tile not in usable]
+                anchor = todo[int(rng.integers(len(todo)))]
+                tries[b] += 1
                 members = loc.read(loc.index[getattr(anchor, from_archive[0])], config.UKR_WINDOW_MB << 20, budget,
-                                   split, attempts=2)
-            except BudgetExceeded as exc:
-                log.warning("%s; keeping the tiles found so far", exc)
-                capped = True
-                break
-            got = {name: data for name, data, _ in members}
-            windows.append({"bin": b, "anchor": anchor.tile, "members": len(members),
-                            "first": members[0][0] if members else None, "last": members[-1][0] if members else None})
-            for r in in_bin:
-                if r.tile in usable or not all(getattr(r, k) in got for k in from_archive):
-                    continue
-                try:
-                    paths = {}
-                    for k in from_archive:
-                        check_image(got[getattr(r, k)], *meta_by_path[getattr(r, k)])
-                        paths[k] = staging / getattr(r, k)
-                        _write(paths[k], got[getattr(r, k)])
-                    usable[r.tile] = paths
-                except PipelineError as exc:
-                    log.warning("window member rejected: %s", exc)
-        log.info("%s bin %d: %d usable tiles after %d windows (%.2f GB downloaded in all runs)", split, b,
-                 sum(1 for t in usable if by_tile[t].id_bin == b), tries, budget.used / 1e9)
+                                   split, attempts=1)
+                got = {name: data for name, data, _ in members}
+                windows.append({"bin": b, "anchor": anchor.tile, "members": len(members),
+                                "first": members[0][0] if members else None,
+                                "last": members[-1][0] if members else None})
+                for r in cands:  # a window that missed its bin still yields tiles of another
+                    if r.tile in usable or not all(getattr(r, k) in got for k in from_archive):
+                        continue
+                    try:
+                        paths = {}
+                        for k in from_archive:
+                            check_image(got[getattr(r, k)], *meta_by_path[getattr(r, k)])
+                            paths[k] = staging / getattr(r, k)
+                            _write(paths[k], got[getattr(r, k)])
+                        usable[r.tile] = paths
+                    except PipelineError as exc:
+                        log.warning("window member rejected: %s", exc)
+                log.info("%s bin %d: %d usable tiles after %d windows (%.2f GB downloaded in all runs)", split, b,
+                         have(b), tries[b], budget.used / 1e9)
+    except BudgetExceeded as exc:
+        log.warning("%s; keeping the tiles found so far", exc)
+        stop = "download cap"
+    if stop:
+        log.warning("%s: windows stopped (%s); per bin: %s", split, stop, {b: have(b) for b in bins})
 
     # 3. equal quota per bin, then the overall cap
     chosen: list[TileRef] = []
@@ -418,7 +434,7 @@ def fetch_split(split: str, root: Path = config.UKR_DIR, seed: int = config.RAND
         "tiles_per_bin": {str(b): sum(1 for r in chosen if r.id_bin == b) for b in bins},
         "id_bins": dict(zip(("lo", "hi", "n"), id_bins(meta, split, config.UKR_ID_BINS[split]))),
         "windows": windows,
-        "stopped_by_download_cap": capped,
+        "windows_stopped_early": stop or None,
         "download_bytes_this_split": budget.state.get(split, 0),
         "download_bytes_all_runs": budget.used,
         "stored_bytes": stored,
@@ -481,17 +497,64 @@ def verify_loose_labels(arc: RemoteArchive, session: requests.Session, budget: B
     return out
 
 
+def _deadline(hhmm: str) -> float:
+    from datetime import datetime, timedelta
+
+    now = datetime.now()
+    h, m = (int(x) for x in hhmm.split(":"))
+    t = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    return (t if t > now else t + timedelta(days=1)).timestamp()
+
+
+SUBSET_START, SUBSET_END = "<!-- SUBSET:START -->", "<!-- SUBSET:END -->"
+
+
+def subset_table(root: Path = config.UKR_DIR) -> str:
+    """Markdown table of the subset actually on disk, from the manifests."""
+    rows = ["| Split | Tiles | Tiles per id bin (bin: tiles) | Ids | Windows read | Stored | Downloaded |",
+            "|---|---|---|---|---|---|---|"]
+    for split in SPLITS:
+        path = root / f"manifest_{split}.json"
+        if not path.exists():
+            rows.append(f"| {split} | not fetched | | | | | |")
+            continue
+        m = json.loads(path.read_text(encoding="utf-8"))
+        bins = ", ".join(f"{b}: {n}" for b, n in m["tiles_per_bin"].items())
+        ids = m["id_bins"]
+        rows.append(f"| {split} | {m['n_selected']} of {m['n_candidates']:,} usable | {bins} | "
+                    f"{ids['lo']}..{ids['hi']} in {ids['n']} bins | {len(m['windows'])} | "
+                    f"{m['stored_bytes'] / 1e9:.2f} GB | {m['download_bytes_this_split'] / 1e9:.2f} GB |")
+    log_path = root / DOWNLOAD_LOG
+    used = json.loads(log_path.read_text(encoding="utf-8"))["bytes"] if log_path.exists() else 0
+    return "\n".join(rows) + (f"\n\nDownloaded by `training.fetch` in all runs: {used / 1e9:.2f} GB of the "
+                              f"{config.UKR_MAX_DOWNLOAD_GB:g} GB cap (table written by "
+                              "`python -m training.fetch --readme`).")
+
+
+def update_readme(readme: Path = config.ML_DIR / "README.md", root: Path = config.UKR_DIR) -> None:
+    from pipeline.report import _replace_block
+
+    text = readme.read_text(encoding="utf-8")
+    readme.write_text(_replace_block(text, SUBSET_START, SUBSET_END, subset_table(root), readme), encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("--split", choices=SPLITS, required=True)
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--split", choices=SPLITS)
+    g.add_argument("--readme", action="store_true", help="write the subset table into ml/README.md")
+    p.add_argument("--until", metavar="HH:MM", help="stop reading windows after this local time (next occurrence)")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
+    if args.readme:
+        update_readme()
+        return 0
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
     for noisy in ("urllib3", "rasterio"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     try:
-        fetch_split(args.split)
+        fetch_split(args.split, until=_deadline(args.until) if args.until else None)
     except PipelineError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

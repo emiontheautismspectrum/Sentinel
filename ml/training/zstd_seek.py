@@ -23,6 +23,7 @@ dataset's metadata.csv.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -46,7 +47,11 @@ class RemoteArchive:
     window_descriptor: int = 0
     window_size: int = 0
     bytes_downloaded: int = 0
+    chunk: int = 1 << 20
+    workers: int = 8
+    read_timeout: float = 4.0
     _session: requests.Session = field(default_factory=requests.Session, repr=False)
+    _local: threading.local = field(default_factory=threading.local, repr=False)
 
     def open(self) -> "RemoteArchive":
         r = self._session.head(self.url, allow_redirects=True, timeout=(30, 120))
@@ -64,24 +69,47 @@ class RemoteArchive:
         self.window_size = base + (base // 8) * mant
         return self
 
-    def get(self, start: int, length: int) -> bytes:
-        end = min(self.size or start + length, start + length) - 1
+    def _get_one(self, url: str, start: int, end: int) -> bytes:
+        """One range request; a stalled connection (no bytes for `read_timeout` s) is
+        dropped and retried, which on a congested CDN link is far faster than waiting."""
+        sess = getattr(self._local, "session", None)
+        if sess is None:
+            sess = self._local.session = requests.Session()
         for attempt in range(self.retries):
             try:
-                with self._session.get(self.url, headers={"Range": f"bytes={start}-{end}"}, stream=True,
-                                       timeout=(30, 120)) as r:
+                with sess.get(url, headers={"Range": f"bytes={start}-{end}"}, stream=True,
+                              timeout=(10, self.read_timeout)) as r:
+                    if r.status_code in (401, 403, 410):  # signed CDN link expired
+                        url = self._resolve()
+                        raise requests.HTTPError(f"HTTP {r.status_code}, link refreshed")
                     if r.status_code != 206:  # never read a full-file reply into memory
                         raise requests.HTTPError(f"range request answered with HTTP {r.status_code}")
                     data = r.raw.read(end - start + 1, decode_content=True)
                 if len(data) != end - start + 1:
                     raise requests.HTTPError(f"short read {len(data)} of {end - start + 1} bytes")
-                self.bytes_downloaded += len(data)
                 return data
             except (requests.RequestException, OSError) as exc:
-                wait = min(60, 2 ** attempt)
-                log.warning("range %d+%d failed (%s), retry in %ss", start, length, exc, wait)
+                wait = min(30, 0.5 * 2 ** attempt)
+                log.debug("range %d-%d failed (%s), retry in %.1fs", start, end, exc, wait)
                 time.sleep(wait)
-        raise PipelineError(f"range {start}+{length} of {self.url} failed {self.retries} times")
+        raise PipelineError(f"range {start}-{end} of {self.url} failed {self.retries} times")
+
+    def _resolve(self) -> str:
+        r = self._session.head(self.url, allow_redirects=True, timeout=(30, 60))
+        r.raise_for_status()
+        return r.url
+
+    def get(self, start: int, length: int) -> bytes:
+        """Bytes [start, start+length) in parallel chunks; at most `length` bytes in memory."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        end = min(self.size or start + length, start + length)
+        url = self._resolve()
+        parts = [(a, min(a + self.chunk, end) - 1) for a in range(start, end, self.chunk)]
+        with ThreadPoolExecutor(self.workers) as ex:
+            data = b"".join(ex.map(lambda p: self._get_one(url, *p), parts))
+        self.bytes_downloaded += len(data)
+        return data
 
 
 def block_chain(buf: bytes, scan: int = MAX_BLOCK + 3, min_blocks: int = 8) -> list[tuple[int, int, int]]:

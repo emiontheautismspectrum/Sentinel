@@ -279,23 +279,35 @@ dataset card and checked on the files:
 | Label | binary change mask from Hansen GFC, change = `label > 0`; the exact loss years of a window are not stated; `python -m training.prepare` compares the labels with Hansen loss-year windows (result in `docs/validation.md`) |
 | Size | 93 GB as three `tar.zst` archives (train 64.7 GB, val 11.5 GB, test 14.9 GB) plus `metadata.csv` |
 
-**Subset (the full dataset is far above 10 GB).** Each archive stores all `A`
-images, then all `B` images, then all labels, and a zstd stream cannot be
-entered in the middle. `python -m training.fetch --split <s>` streams an archive
-from the start, keeps only the selected files and discards the rest; only the
-subset is stored (about 5 GB). Selection (fixed seed, sizes in
-`config.UKR_MAX_TILES`): train 500 tiles stratified by the dataset's change
-class x tile-id bin (ids are ordered by region), val 250 and test 300 tiles by
-simple random sampling (natural class balance). Only the 2017-2020 pair is used:
-in train and val its 2020 image is also `<tile>_2020-2024_A.tif` (the metadata
-shows identical image statistics, and the fetch checks five val tiles pixel by
-pixel), so both images lie in the first half of the archive and the stream stops
-there. Train and val labels come from an earlier upload of the same dataset with
-loose GeoTIFFs (revision `407685b3bc`), because the archive labels sit at its
-very end; the test fetch streams its whole archive and checks that the loose
-labels equal the archive labels. Loose labels exist for 4,996 of 6,891 train
-tiles, so training draws only from those. The manifests
-`data/ukraine/manifest_<split>.json` list every file with its SHA-256.
+**Subset (the full dataset is far above 10 GB; hard cap 10 GB).** There are no
+per-region shards: each archive stores all `A` images, then all `B` images, then
+all labels, sorted by tile id, and tile ids are ordered by region.
+`python -m training.fetch --split <s>` therefore reads only windows of 30 MB from
+the middle of an archive with HTTP range requests (`training/zstd_seek.py`): it
+finds the zstd block chain in the window, decodes it twice (different start block,
+different stand-in for the unseen history) and keeps only tar members whose bytes
+agree in both decodings, so nothing that depends on data before the window is
+accepted. No archive is read from the start or held in memory, and every network
+byte counts against `config.UKR_MAX_DOWNLOAD_GB` (`data/ukraine/download_log.json`).
+Selection (fixed seed, `config.UKR_*`): tile ids are cut into equal-width bins
+(train 10, val 4, test 5) that stand in for regions, every bin gets the same quota
+(train 150, val 50, test 50 tiles in total), windows are anchored at random tiles
+of a bin and all usable tiles in a window are kept, then each bin is thinned at
+random to its quota. Only the 2017-2020 pair is used: in train and val its 2020
+image is also `<tile>_2020-2024_A.tif` (identical image statistics in the
+metadata; the val fetch compares five tiles pixel by pixel), so both images come
+from the `A` part. Train and val labels come from an earlier upload with loose
+GeoTIFFs (revision `407685b3bc`); test "before" images and labels are loose files
+of that upload too (SHA-256 checked against its LFS ids), test "after" images come
+from the archive, and the last labels of the test archive are compared with the
+loose ones. Every image is checked against `metadata.csv` (mean of its NDVI and
+NBR channels) and every label against its changed-pixel count. Files of an earlier
+run that are already on disk are reused after the same checks. The manifests
+`data/ukraine/manifest_<split>.json` list the tiles per id bin, the windows read,
+the bytes downloaded and stored, and every file's SHA-256.
+
+<!-- SUBSET:START -->
+<!-- SUBSET:END -->
 
 ### Features and model
 
@@ -319,7 +331,7 @@ no tile on a hold-out AOI).
 ### Commands (repository root, in this order)
 
 ```powershell
-python -m training.fetch --split val; python -m training.fetch --split test; python -m training.fetch --split train
+python -m training.fetch --split val; python -m training.fetch --split train; python -m training.fetch --split test
 python -m training.prepare --split train      # Hansen per tile via Earth Engine + label check (also val, test)
 python -m training.sample --split train; python -m training.sample --split val
 python -m training.train                       # ml/artifacts/rf_v1.joblib + rf_v1.json
@@ -354,9 +366,14 @@ within 30 m, and predicted patches with no reference within 30 m. Every
 `ml/tools/make_label_sheet.py` writes `data/label_sheets/<aoi>/label_sheet_<aoi>.html`
 (one file, works offline) and `points_<aoi>.json`. Points are stratified random
 pixels of the forest domain: stratum "predicted loss" = loss of either model,
-"predicted no loss" = the rest (50/50, `config.LABEL_STRATA`). Each row shows a
-300 m before/after true-colour chip and a dNDVI chip; the sheet does not show the
-strata or the predictions. Labels are kept in the browser until "Export CSV"
+"predicted no loss" = the rest (50/50, `config.LABEL_STRATA`). Each row shows
+310 m (31 pixels) before/after chips in true colour and in false colour
+(SWIR2/NIR/red) with one stretch for both dates; there is no dNDVI chip, because
+dNDVI is the threshold model's own decision variable and would pull the labels
+toward it. The sheet does not show the strata or the predictions, and the browser
+keeps the choices under a key that changes with the points, so a regenerated sheet
+never shows old labels; `reference_points` also refuses a CSV whose coordinates do
+not match the sheet. Labels are kept in the browser until "Export CSV"
 downloads `labels_<aoi>.csv`. `python -m validation.reference_points` then
 estimates precision, recall and F1 of both models with stratum weights and 95 %
 confidence intervals, excluding "unsure" points (and counting them).
@@ -403,10 +420,12 @@ confidence intervals, excluding "unsure" points (and counting them).
 
 ### Stage 2 deviations
 
-- **Only the 2017-2020 pair, and a 1,050-tile subset.** Over a home connection
-  (about 4 MB/s from the Hugging Face CDN) the full archives would take many hours;
-  the 2017-2020 pair of train and val is reachable in the first half of each
-  archive. The 2020-2024 pair is not used for training or Level 3.
+- **Only the 2017-2020 pair, and a 250-tile subset** (train 150, val 50, test 50),
+  read from the middle of the archives under a 10 GB cap (see the subset table
+  above). An earlier attempt streamed the archives from the start; it was stopped
+  after about 8 GB in total (val 4.0 GB, train 2.5 GB, test 1.5 GB at the last log
+  lines) because it reached only the first region; valid files from it are reused.
+  The 2020-2024 pair is not used for training or Level 3.
 - **Train and val labels from an earlier revision** of the same dataset (loose
   files), checked against the released test labels; train tiles without a loose
   label (1,895 of 6,891) are not used.
@@ -427,7 +446,10 @@ confidence intervals, excluding "unsure" points (and counting them).
 - **Reference point estimator**: the strata (union of both models' loss) are not
   the map classes of either model, so precision and recall use the ratio
   estimators of Stehman (2014), which equal those of Olofsson et al. (2014) when
-  strata and map classes coincide; the F1 interval comes from a stratified bootstrap.
+  strata and map classes coincide; the F1 interval comes from a stratified bootstrap,
+  and the F1 difference between the models from a paired bootstrap (RF counts as
+  better on Level 1 only if that interval is above 0). Level 2 counts RF as better
+  only if it is better on the pooled counts and on the mean over AOIs.
   The exported CSV keeps unlabelled points with an empty label; they are excluded
   and counted like "unsure".
 - **Tolerance as a distance**: "within 30 m" is the Euclidean distance between pixel
