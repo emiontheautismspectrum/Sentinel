@@ -75,6 +75,13 @@ def _better(rf: dict, thr: dict) -> bool | None:
 
 
 # --------------------------------------------------------------------------- sections
+def _label_span(checks: list[dict]) -> str:
+    names = [c["label"].rsplit("/", 1)[-1] for c in checks]
+    pairs = sorted({n.rsplit("_", 2)[-2] for n in names})
+    ids = sorted(n.rsplit("_", 3)[-3] for n in names)
+    return f"pair {', '.join(pairs)}, tiles {ids[0]}..{ids[-1]}, not among the evaluated tiles"
+
+
 def section_data(rf_meta: dict | None) -> str:
     out = ["### Training data (Ukraine forest change dataset)", ""]
     mans = {s: _load(config.UKR_DIR / f"manifest_{s}.json") for s in ("train", "val", "test")}
@@ -100,8 +107,25 @@ def section_data(rf_meta: dict | None) -> str:
             + ("B(2017-2020) == A(2020-2024) pixel for pixel on "
                f"{sum(c['b_2017_2020_equals_a_2020_2024'] for c in val)} of {len(val)} val tiles; " if val else
                "shared 2020 image not checked yet; ")
-            + (f"loose labels equal the archive labels on {sum(c['equal'] for c in test)} of {len(test)} test tiles."
-               if test else "loose labels not compared yet.")]
+            + (f"the last {len(test)} labels of the test archive ({_label_span(test)}) equal the loose files "
+               f"({sum(c['equal'] for c in test)} of {len(test)})." if test else "loose labels not compared yet.")]
+    rv = {s: _load(config.UKR_DIR / f"reverify_{s}.json") for s in ("train", "val", "test")}
+    if any(rv.values()):
+        parts = []
+        for s, r in rv.items():
+            if r is None:
+                parts.append(f"{s}: not re-read")
+                continue
+            parts.append(
+                f"{s}: {r['images_equal']} of {r['images_checked']} archive images byte-identical"
+                + (f", {len(r['images_different'])} different" if r["images_different"] else "")
+                + (f", {len(r['images_not_reached'])} not reached" if r["images_not_reached"] else "")
+                + f" ({r['images_skipped_read_from_archive_start']} read from the archive start, not re-read); "
+                f"{r['labels_equal']} of {r['labels_checked']} used labels equal the archive's own"
+                + (f", {len(r['labels_not_reached'])} not reached" if r["labels_not_reached"] else "")
+                + (f" (stopped: {r['stopped']})" if r.get("stopped") else ""))
+        out += ["", "Re-read after the decoder fix (three decodings must agree, `python -m training.fetch "
+                "--reverify <split>`): " + "; ".join(parts) + "."]
     if rf_meta:
         tr = rf_meta["data"]["train"]
         out += ["", f"Training pixels: {tr['rule']}; domain: {tr['domain']}; seed {tr['seed']}. Model "
