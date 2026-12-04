@@ -29,7 +29,7 @@ from pipeline import config
 from pipeline.errors import PipelineError
 from pipeline.features import FEATURE_NAMES, build_features, valid_rows
 from pipeline.metrics import all_metrics, sum_counts
-from pipeline.models.rf import load_model, predict_proba
+from pipeline.models.rf import load_model, model_sha256, predict_proba
 
 from . import leakage, ukraine
 
@@ -106,6 +106,7 @@ def evaluate(root: Path = config.UKR_DIR, out_dir: Path = config.TRAINING_DIR, v
                             **{k: sum_counts(v) for k, v in parts["rf"].items()}},
         },
         "model_train_tile_manifest_sha256": model.meta["data"]["train"]["tile_manifest_sha256"],
+        "model_sha256": model_sha256(model.path),
     }
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "eval_l3.json").write_text(json.dumps(out, indent=1), encoding="utf-8")

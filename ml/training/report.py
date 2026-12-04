@@ -148,6 +148,13 @@ def section_l3(rf_meta: dict | None) -> tuple[str, bool | None]:
     out = ["### Level 3: Ukraine, the dataset's held-out test split", ""]
     if ev is None:
         return "\n".join(out + ["Not run yet (`python -m training.evaluate_ukraine`)."]), None
+    import hashlib
+
+    test_man = config.UKR_DIR / "manifest_test.json"
+    if (ev.get("model_sha256") != _rf_sha(config.RF_VERSION) or not test_man.exists()
+            or ev.get("tile_manifest_sha256") != hashlib.sha256(test_man.read_bytes()).hexdigest()):
+        return "\n".join(out + ["Stale: `eval_l3.json` belongs to another model file or test manifest; re-run "
+                                "`python -m training.evaluate_ukraine`."]), None
     models = ev["models"]
     names = list(models)
     named = [(n, models[n]["filtered"]) for n in names]
@@ -262,6 +269,10 @@ def section_l1() -> tuple[str, bool | None]:
     for aoi, (before, after) in config.LEVEL1_AOIS.items():
         d = config.LABEL_SHEET_DIR / aoi
         pts, ref = _load(d / f"points_{aoi}.json"), _load(d / f"reference_{aoi}.json")
+        if pts and pts.get("rf_model_sha256") != _rf_sha(config.RF_VERSION):
+            pending.append(f"`{aoi}`: the sheet was drawn with another RF model file; regenerate it "
+                           "(`ml/tools/make_label_sheet.py`) before labelling")
+            continue
         if ref is None:
             pending.append(f"`{aoi}` ({before} vs {after}): " + (
                 f"sheet with {len(pts['points'])} points generated ({pts['allocation']}), labels pending"
@@ -293,6 +304,8 @@ def section_l1() -> tuple[str, bool | None]:
     for aoi in config.LEVEL1_AOIS:
         for m in MODELS:
             met = _load(config.RESULTS_DIR / run_id(aoi, m) / "metrics.json")
+            if m == "rf" and met and met["model"].get("params", {}).get("model_sha256") != _rf_sha(config.RF_VERSION):
+                continue  # a run of an older (retrained) model
             if met and met.get("confusion_matrix") and "tolerant" in met:
                 one = sum_counts([{"strict": {"confusion_matrix": met["confusion_matrix"],
                                               **{k: met[k] for k in ("precision", "recall", "f1", "iou")}},

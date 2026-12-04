@@ -201,22 +201,31 @@ def candidates(meta: list[dict], split: str, loose_labels: set[str], loose_a: se
 def check_image(data: bytes, row: dict, which: str) -> None:
     """The image must be 10 x 256 x 256 in EPSG:3857 and its NDVI / NBR channel means
     must equal metadata.csv's NDVI_<which> / NBR_<which> (which = start for A, end for B)."""
+    from rasterio.errors import RasterioError
     from rasterio.io import MemoryFile
 
-    with MemoryFile(data) as mem, mem.open() as src:
-        if src.count != 10 or (src.height, src.width) != (256, 256) or src.crs is None or src.crs.to_epsg() != 3857:
-            raise PipelineError(f"{row['sample_id']}: unexpected raster layout {src.count}x{src.height}x{src.width}")
-        ndvi, nbr = src.read(7).astype(np.float64), src.read(8).astype(np.float64)
+    try:
+        with MemoryFile(data) as mem, mem.open() as src:
+            if src.count != 10 or (src.height, src.width) != (256, 256) or src.crs is None or src.crs.to_epsg() != 3857:
+                raise PipelineError(f"{row['sample_id']}: unexpected raster layout {src.count}x{src.height}x{src.width}")
+            bands = src.read().astype(np.float64)  # every strip is decompressed: a damaged one fails here
+    except RasterioError as exc:
+        raise PipelineError(f"{row['sample_id']} ({which} image) does not decode: {exc}") from None
+    ndvi, nbr = bands[6], bands[7]
     tol = config.UKR_METADATA_TOL
     if abs(np.nanmean(ndvi) - float(row[f"NDVI_{which}"])) > tol or abs(np.nanmean(nbr) - float(row[f"NBR_{which}"])) > tol:
         raise PipelineError(f"{row['sample_id']} ({which} image): channel means differ from metadata.csv")
 
 
 def check_label(data: bytes, row: dict) -> None:
+    from rasterio.errors import RasterioError
     from rasterio.io import MemoryFile
 
-    with MemoryFile(data) as mem, mem.open() as src:
-        n = int(np.count_nonzero(np.nan_to_num(src.read(1)) > 0))
+    try:
+        with MemoryFile(data) as mem, mem.open() as src:
+            n = int(np.count_nonzero(np.nan_to_num(src.read(1)) > 0))
+    except RasterioError as exc:
+        raise PipelineError(f"{row['sample_id']}: label does not decode: {exc}") from None
     if n != int(row["changed_pixels"]):
         raise PipelineError(f"{row['sample_id']}: label has {n} changed pixels, metadata.csv says {row['changed_pixels']}")
 
@@ -299,6 +308,7 @@ def fetch_split(split: str, root: Path = config.UKR_DIR, seed: int = config.RAND
 
     staging = root / "_staging" / split
     usable: dict[str, dict[str, Path]] = {}  # tile -> {"before"/"after": path of the archive file}
+    source: dict[str, str] = {}
 
     # 1. files already on disk from an earlier run
     for r in cands:
@@ -308,6 +318,7 @@ def fetch_split(split: str, root: Path = config.UKR_DIR, seed: int = config.RAND
                 for k, p in paths.items():
                     check_image(p.read_bytes(), *meta_by_path[getattr(r, k)])
                 usable[r.tile] = paths
+                source[r.tile] = "on disk from an earlier run"
             except PipelineError as exc:
                 log.warning("existing file rejected: %s", exc)
     log.info("%s: %d candidate tiles in %d id bins (quota %d per bin), %d already on disk and valid", split,
@@ -362,6 +373,7 @@ def fetch_split(split: str, root: Path = config.UKR_DIR, seed: int = config.RAND
                             paths[k] = staging / getattr(r, k)
                             _write(paths[k], got[getattr(r, k)])
                         usable[r.tile] = paths
+                        source[r.tile] = "archive window"
                     except PipelineError as exc:
                         log.warning("window member rejected: %s", exc)
                 log.info("%s bin %d: %d usable tiles after %d windows (%.2f GB downloaded in all runs)", split, b,
@@ -425,8 +437,9 @@ def fetch_split(split: str, root: Path = config.UKR_DIR, seed: int = config.RAND
         "loose_revision": config.UKR_LOOSE_REVISION,
         "split": split,
         "pair": config.UKR_PERIOD,
-        "selection": (f"{len(bins)} equal-width tile-id bins (ids are ordered by region), quota {quota} tiles per "
-                      f"bin; {config.UKR_WINDOW_MB} MB windows read from the middle of the archive, anchored at "
+        "selection": (f"{config.UKR_ID_BINS[split]} equal-width tile-id bins (ids are ordered by region; "
+                      f"{len(bins)} have usable tiles), quota {quota} tiles per bin; files already on disk from "
+                      f"earlier runs reused after the same checks, the rest from {config.UKR_WINDOW_MB} MB windows read from the middle of the archive, anchored at "
                       "random tiles of the bin; all usable tiles of a window kept, bins thinned at random to the "
                       "quota"),
         "seed": seed,
@@ -440,8 +453,9 @@ def fetch_split(split: str, root: Path = config.UKR_DIR, seed: int = config.RAND
         "download_bytes_all_runs": budget.used,
         "stored_bytes": stored,
         "checks": checks,
-        "tiles": [dict(asdict(r), sha256={k: hashlib.sha256((root / getattr(r, k)).read_bytes()).hexdigest()
-                                          for k in ("before", "after", "label")}) for r in chosen],
+        "tiles": [dict(asdict(r), source=source[r.tile],
+                       sha256={k: hashlib.sha256((root / getattr(r, k)).read_bytes()).hexdigest()
+                               for k in ("before", "after", "label")}) for r in chosen],
     }
     (root / f"manifest_{split}.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     log.info("%s: %d tiles (%s per bin), %.2f GB stored, %.2f GB downloaded in all runs", split, len(chosen),
@@ -507,6 +521,85 @@ def _deadline(hhmm: str) -> float:
     return (t if t > now else t + timedelta(days=1)).timestamp()
 
 
+def reverify_split(split: str, root: Path = config.UKR_DIR, until: float | None = None,
+                   written_after: float | None = None) -> dict:
+    """Read again, with the current decoder, every archive file of the split's manifest
+    and compare it byte for byte with the file on disk; compare the label of every
+    manifest tile with the archive's own label. Files written before `written_after`
+    (epoch seconds) are skipped: they came from reading the archive from its start.
+    Nothing on disk is changed; a differing archive file is saved under
+    data/ukraine/_reverified/. Writes data/ukraine/reverify_<split>.json."""
+    session = requests.Session()
+    budget = Budget(root)
+    meta = load_metadata(root, session, budget)
+    man = json.loads((root / f"manifest_{split}.json").read_text(encoding="utf-8"))
+    order = archive_order(meta, split)
+    n_images = sum(1 for n in order if "/label/" not in n)
+    arc = RemoteArchive(hf_url(config.UKR_ARCHIVES[split]), retries=config.UKR_HTTP_RETRIES,
+                        chunk=config.UKR_RANGE_CHUNK_MB << 20, workers=config.UKR_RANGE_WORKERS,
+                        read_timeout=config.UKR_READ_TIMEOUT_S).open()
+    loc = Locator(arc, order, n_images)
+    loc.points[len(order)] = arc.size
+    keys = ("before", "after") if split != "test" else ("after",)
+    images = [t[k] for t in man["tiles"] for k in keys]
+    skipped = [n for n in images if written_after and (root / n).stat().st_mtime < written_after]
+    result: dict[str, bool | None] = {n: None for n in images if n not in skipped}
+    labels: dict[str, bool | None] = {t["label"]: None for t in man["tiles"]}
+    stop = ""
+
+    def scan(todo: dict, nbytes: int) -> None:
+        nonlocal stop
+        for name in sorted(todo, key=lambda n: loc.index[n]):
+            if todo[name] is not None or stop:
+                continue
+            for _ in range(3):
+                if until is not None and time.time() > until:
+                    stop = "deadline"
+                    return
+                members = loc.read(loc.index[name], nbytes, budget, split, attempts=1)
+                for n, data, _ in members:
+                    if n in todo and todo[n] is None:
+                        same = data == (root / n).read_bytes()
+                        if not same and "/label/" in n:  # compare pixels: the loose upload may differ in metadata
+                            from rasterio.io import MemoryFile
+
+                            with MemoryFile(data) as m1, m1.open() as s1, \
+                                    MemoryFile((root / n).read_bytes()) as m2, m2.open() as s2:
+                                same = bool(np.array_equal(s1.read(), s2.read(), equal_nan=True))
+                        todo[n] = same
+                        if not same:
+                            _write(root / "_reverified" / n, data)
+                            log.warning("%s differs from the archive", n)
+                if todo[name] is not None:
+                    break
+
+    try:
+        scan(result, (config.UKR_WINDOW_MB // 3) << 20)
+        scan(labels, 4 << 20)
+    except BudgetExceeded as exc:
+        stop = str(exc)
+    out = {
+        "split": split,
+        "decoder": "three decodings must agree (zstd_seek.decode_window)",
+        "images_checked": sum(v is not None for v in result.values()),
+        "images_equal": sum(v is True for v in result.values()),
+        "images_different": sorted(n for n, v in result.items() if v is False),
+        "images_not_reached": sorted(n for n, v in result.items() if v is None),
+        "images_skipped_read_from_archive_start": len(skipped),
+        "labels_checked": sum(v is not None for v in labels.values()),
+        "labels_equal": sum(v is True for v in labels.values()),
+        "labels_different": sorted(n for n, v in labels.items() if v is False),
+        "labels_not_reached": sorted(n for n, v in labels.items() if v is None),
+        "stopped": stop or None,
+        "download_bytes_all_runs": budget.used,
+    }
+    (root / f"reverify_{split}.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
+    log.info("%s reverify: images %d/%d equal (%d skipped), labels %d/%d equal%s", split, out["images_equal"],
+             out["images_checked"], len(skipped), out["labels_equal"], out["labels_checked"],
+             f"; stopped: {stop}" if stop else "")
+    return out
+
+
 SUBSET_START, SUBSET_END = "<!-- SUBSET:START -->", "<!-- SUBSET:END -->"
 
 
@@ -544,12 +637,22 @@ def main(argv: list[str] | None = None) -> int:
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--split", choices=SPLITS)
     g.add_argument("--readme", action="store_true", help="write the subset table into ml/README.md")
+    g.add_argument("--reverify", choices=SPLITS, help="re-read a fetched split's archive files and compare")
+    p.add_argument("--written-after", metavar="YYYY-MM-DD", help="with --reverify: skip files written before this day")
     p.add_argument("--until", metavar="HH:MM", help="stop reading windows after this local time (next occurrence)")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
     if args.readme:
         update_readme()
         return 0
+    if args.reverify:
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
+        logging.getLogger("urllib3").setLevel(logging.WARNING)
+        from datetime import datetime
+
+        after = datetime.fromisoformat(args.written_after).timestamp() if args.written_after else None
+        res = reverify_split(args.reverify, until=_deadline(args.until) if args.until else None, written_after=after)
+        return 0 if not res["images_different"] and not res["labels_different"] else 3
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
     for noisy in ("urllib3", "rasterio"):

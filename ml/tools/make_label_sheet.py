@@ -272,6 +272,10 @@ def make_sheet(aoi: Path, before: str, after: str, n: int = config.LABEL_SHEET_N
         "runs": {m: str(p.name) for m, p in runs.items()},
         "models": {m: json.loads((p / "result.json").read_text(encoding="utf-8"))["model"]["version"]
                    for m, p in runs.items()},
+        # Fingerprint of the RF file the strata come from: a retrained model under the
+        # same version name makes this sheet stale (training.report checks it).
+        "rf_model_sha256": json.loads((runs["rf"] / "result.json").read_text(encoding="utf-8"))["model"]
+        .get("params", {}).get("model_sha256"),
         "domain": "AOI & WorldCover 2021 tree cover & both models decidable",
         "pixel_size_m": config.PIXEL_SIZE_M,
         "strata_rule": "predicted_loss = threshold loss OR rf loss (after the minimum patch filter); "
