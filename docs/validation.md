@@ -23,9 +23,11 @@ independent reference, and what the numbers can and cannot tell.
    2021 and `NDVI_after - NDVI_before <= -0.20`. Connected patches (4-connectivity)
    smaller than 0.5 ha are removed.
 3. **Reference label.** A pixel is reference loss if its Hansen `lossyear` falls in
-   the years from the end of the "before" period to the start of the "after" period,
-   inclusive (summer 2023 vs summer 2024 -> 2023 or 2024). Hansen is resampled
-   from 30 m to the 10 m pipeline grid with nearest neighbour.
+   the years from the midpoint year of the "before" period to the midpoint year of
+   the "after" period, inclusive (summer 2023 vs summer 2024 -> 2023 or 2024;
+   Oct 2022-Mar 2023 vs Oct 2023-Mar 2024 -> 2022 or 2023). `--evaluate` refuses
+   periods longer than 12 months, because Hansen labels are annual. Hansen is
+   resampled from 30 m to the 10 m pipeline grid with nearest neighbour.
 4. **Evaluation domain.** Only pixels inside the AOI, inside the WorldCover forest
    mask, and with a valid NDVI in both periods. Forest pixels without a cloud-free
    observation are excluded and counted separately (`forest_pixels_without_data`).
@@ -86,8 +88,8 @@ Written by hand from the run outputs; the threshold stayed at the default -0.20.
   so the summer-2025 composite shows almost no NDVI drop there. Precision is
   undefined because the pipeline predicted nothing.
 - **uz_demo_bostanliq_2026**, same AOI, summer 2024 vs summer 2026. The label
-  window is 2024-2026 (the year the "before" period ends to the year the "after"
-  period starts, inclusive), so it covers the 2025 loss. Hansen v1.13 has no 2026
+  window is 2024-2026 (midpoint years of the two periods, inclusive), so it covers
+  the 2025 loss. Hansen v1.13 has no 2026
   data, which `metrics.json` records as a warning. With the later "after" period,
   5.7 ha were detected (precision 0.42, recall 0.42). This supports the
   explanation that the 2025 loss happened after August 2025. False positives here

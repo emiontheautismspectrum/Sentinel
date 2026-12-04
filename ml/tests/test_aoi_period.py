@@ -110,3 +110,35 @@ def test_reference_tiles_and_label_years():
     assert hansen.label_years(b2, a2) == (2024, 2026)
     lossyear = np.array([0, 23, 24, 25, 26, 27], np.uint8)
     np.testing.assert_array_equal(hansen.loss_label(lossyear, 2024, 2026), [False, False, True, True, True, False])
+
+
+@pytest.mark.parametrize("before,after,years", [
+    ("2023-06-01/2023-08-31", "2024-06-01/2024-08-31", (2023, 2024)),  # summers: unchanged
+    ("2024-06-01/2024-08-31", "2026-06-01/2026-08-31", (2024, 2026)),
+    # winter periods: midpoints 2022-12-30 and 2023-12-31, not the end/start years 2023 and 2023
+    ("2022-10-01/2023-03-31", "2023-10-01/2024-03-31", (2022, 2023)),
+    # a period ending early in a year no longer pulls that year into the window
+    ("2023-06-01/2024-02-29", "2024-06-01/2024-08-31", (2023, 2024)),
+])
+def test_label_window_uses_period_midpoints(before, after, years):
+    assert hansen.label_years(parse_period(before), parse_period(after)) == years
+
+
+@pytest.mark.parametrize("text,longer", [
+    ("2023-01-01/2023-12-31", False),  # exactly 12 months
+    ("2023-01-01/2024-01-01", True),
+    ("2024-02-29/2025-02-28", False),  # leap day start, clamped
+    ("2024-02-29/2025-03-01", True),
+    ("2023-06-01/2023-08-31", False),
+])
+def test_twelve_month_limit(text, longer):
+    assert parse_period(text).longer_than_months(12) is longer
+
+
+def test_evaluate_refuses_periods_longer_than_12_months(caplog):
+    from pipeline import run
+
+    code = run.main(["--aoi", "not-read.geojson", "--before", "2022-06-01/2023-08-31",
+                     "--after", "2024-06-01/2024-08-31", "--evaluate"])
+    assert code == 2
+    assert "at most 12 months" in caplog.text and "--before 2022-06-01/2023-08-31" in caplog.text

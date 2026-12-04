@@ -22,6 +22,15 @@ class Period:
         """openEO temporal extents are half-open [start, end)."""
         return self.end + timedelta(days=1)
 
+    @property
+    def midpoint(self) -> date:
+        return self.start + (self.end - self.start) // 2
+
+    def longer_than_months(self, months: int) -> bool:
+        """True if the period is longer than `months` calendar months
+        (2023-01-01/2023-12-31 is exactly 12 months; so is 2024-02-29/2025-02-28)."""
+        return self.end >= anniversary(self.start, months)
+
     def contains(self, day: date) -> bool:
         return self.start <= day <= self.end
 
@@ -32,6 +41,17 @@ class Period:
             months.add(cur.month)
             cur = (cur.replace(day=28) + timedelta(days=4)).replace(day=1)
         return months
+
+
+def anniversary(day: date, months: int) -> date:
+    """The same day `months` later; a day that does not exist there (Feb 29,
+    Jan 31 + 1 month) rolls over to the 1st of the following month."""
+    month0 = day.month - 1 + months
+    year, month = day.year + month0 // 12, month0 % 12 + 1
+    try:
+        return date(year, month, day.day)
+    except ValueError:
+        return date(year + month // 12, month % 12 + 1, 1)
 
 
 def parse_period(text: str, name: str = "period") -> Period:

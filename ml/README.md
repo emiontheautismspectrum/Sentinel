@@ -134,7 +134,7 @@ reference rasters per grid), so reruns do not download again.
 | Detection | `models/threshold.py` | Loss = forest before AND dNDVI <= -0.20 (default, `config.py`), only where NDVI exists in both periods. |
 | Polygons | `postprocess/vectorize.py`, `area.py` | Polygonizes the mask (4-connectivity), drops patches < 0.5 ha, areas in hectares from the UTM geometry, exports EPSG:4326. |
 | Layers | `layers.py` | RGB (B04/B03/B02) with a shared 2-98 % stretch and the loss mask, warped to EPSG:3857 and saved as RGBA PNGs. |
-| Reference | `reference/hansen.py` | Hansen GFC `lossyear` and `treecover2000`, nearest-neighbour from 30 m to 10 m; label = loss year in [end year of before, start year of after]. |
+| Reference | `reference/hansen.py` | Hansen GFC `lossyear` and `treecover2000`, nearest-neighbour from 30 m to 10 m; label = loss year in [midpoint year of before, midpoint year of after]; `--evaluate` needs periods of at most 12 months. |
 | Validation | `validation.py`, `report.py` | Precision, recall, F1, IoU, confusion matrix and loss areas inside the forest mask; `python -m pipeline.report` fills the table in `docs/validation.md`. |
 
 All thresholds and defaults are in `pipeline/config.py`.

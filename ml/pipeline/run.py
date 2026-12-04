@@ -117,6 +117,13 @@ def run(args: argparse.Namespace) -> Path:
     """
     before_p, after_p = parse_period(args.before, "before"), parse_period(args.after, "after")
     check_order(before_p, after_p)
+    if args.evaluate:
+        for name, period in (("before", before_p), ("after", after_p)):
+            if period.longer_than_months(config.EVAL_MAX_PERIOD_MONTHS):
+                raise PipelineError(
+                    f"--evaluate needs periods of at most {config.EVAL_MAX_PERIOD_MONTHS} months; "
+                    f"--{name} {period.label} is longer (Hansen labels are annual)."
+                )
     warnings: list[str] = []
     if msg := season_warning(before_p, after_p):
         log.warning(msg)
@@ -274,7 +281,7 @@ def _run_steps(args, aoi, aoi_mask, before_p, after_p, run_id: str, out_dir: Pat
                     "version": hansen.version,
                     "access": hansen.access,
                     "loss_years": [y0, y1],
-                    "label_rule": f"lossyear in {y0}..{y1} (inclusive), nearest-neighbour 30 m -> 10 m",
+                    "label_rule": f"lossyear in {y0}..{y1} (midpoint years of the two periods, inclusive), nearest-neighbour 30 m -> 10 m",
                     "forest_2000_ha": round(mask_area_ha(tc & aoi_mask, aoi.grid), 2),
                     "forest_2000_rule": f"treecover2000 >= {config.HANSEN_TREECOVER_MIN}%",
                     "warnings": ref_warnings,

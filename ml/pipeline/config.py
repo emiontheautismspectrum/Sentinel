@@ -94,6 +94,9 @@ HANSEN_URL = (
 HANSEN_TILE_DEG = 10
 HANSEN_PIXEL_DEG = 0.00025  # 1 arc-second, ~30 m
 HANSEN_EE_ASSET = "UMD/hansen/global_forest_change_2025_v1_13"
+# --evaluate refuses longer periods: Hansen labels are annual, and the label window
+# is built from each period's midpoint year.
+EVAL_MAX_PERIOD_MONTHS = 12
 # Canopy cover threshold (percent) used only to report "Hansen forest 2000" area.
 HANSEN_TREECOVER_MIN = 30
 

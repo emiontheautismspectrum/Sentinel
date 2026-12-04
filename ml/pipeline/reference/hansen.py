@@ -58,10 +58,12 @@ def tiles_for_bounds(west: float, south: float, east: float, north: float, step:
 def label_years(before: Period, after: Period) -> tuple[int, int]:
     """Hansen loss years that count as 'loss between the periods'.
 
-    From the year the 'before' period ends to the year the 'after' period starts,
-    both inclusive (e.g. summer 2023 vs summer 2024 -> 2023..2024).
+    From the year of the midpoint of the 'before' period to the year of the
+    midpoint of the 'after' period, both inclusive (summer 2023 vs summer 2024 ->
+    2023..2024; Oct 2022-Mar 2023 vs Oct 2023-Mar 2024 -> 2022..2023). Periods
+    are limited to 12 months for evaluation, so a midpoint stands for its period.
     """
-    return before.end.year, after.start.year
+    return before.midpoint.year, after.midpoint.year
 
 
 def loss_label(lossyear: np.ndarray, year_from: int, year_to: int) -> np.ndarray:
