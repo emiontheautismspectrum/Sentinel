@@ -212,3 +212,19 @@ def test_cli_rejects_bad_arguments(args):
     with pytest.raises(SystemExit) as exc:
         run.parse_args(["--aoi", "x", "--before", SUMMER_23, "--after", SUMMER_24, *args])
     assert exc.value.code == 2
+
+
+def test_old_before_period_needs_allow_old_mask_for_evaluation(scenario, caplog):
+    sc = scenario(year_before=2019, year_after=2020, hansen_year=2020)
+    b, a = "2019-06-01/2019-08-31", "2020-06-01/2020-08-31"
+    assert sc.cli(b, a, "--evaluate", "--run-id", "refused") == 2
+    assert "--allow-old-mask" in caplog.text and not (sc.results / "refused").exists()
+
+    assert sc.cli(b, a, "--evaluate", "--allow-old-mask", "--run-id", "allowed") == 0
+    out = sc.results / "allowed"
+    for name in ("result.json", "metrics.json"):
+        warnings = json.loads((out / name).read_text())["warnings"]
+        assert any("WorldCover 2021" in w and "2019" in w for w in warnings), name
+
+    assert sc.cli(b, a, "--run-id", "no_eval") == 0  # without --evaluate: warning only
+    assert any("WorldCover 2021" in w for w in json.loads((sc.results / "no_eval" / "result.json").read_text())["warnings"])

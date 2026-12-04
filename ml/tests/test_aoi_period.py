@@ -142,3 +142,16 @@ def test_evaluate_refuses_periods_longer_than_12_months(caplog):
                      "--after", "2024-06-01/2024-08-31", "--evaluate"])
     assert code == 2
     assert "at most 12 months" in caplog.text and "--before 2022-06-01/2023-08-31" in caplog.text
+
+
+@pytest.mark.parametrize("before,warns", [
+    ("2020-06-01/2020-08-31", True),
+    ("2020-12-31/2021-02-28", True),
+    ("2021-01-01/2021-03-31", False),
+    ("2023-06-01/2023-08-31", False),
+])
+def test_forest_mask_age_warning(before, warns):
+    msg = worldcover.mask_age_warning(parse_period(before))
+    assert (msg is not None) is warns
+    if warns:
+        assert "WorldCover 2021" in msg

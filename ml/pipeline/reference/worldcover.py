@@ -17,10 +17,26 @@ import rasterio
 from .. import config
 from ..aoi import Grid
 from ..errors import PipelineError
+from ..period import Period
 from ..raster_io import write_geotiff
 from ._warp import grid_bounds_wgs84, warp_tiles_to_grid
 
 log = logging.getLogger(__name__)
+
+
+def mask_age_warning(before: Period) -> str | None:
+    """Warn when the forest mask is newer than the start of the 'before' period.
+
+    Forest cleared between the start of 'before' and the WorldCover year is not in
+    the mask, so that loss can neither be detected nor evaluated.
+    """
+    if before.start.year >= config.WORLDCOVER_YEAR:
+        return None
+    return (
+        f"The forest mask is ESA WorldCover {config.WORLDCOVER_YEAR}, but the 'before' period starts in "
+        f"{before.start.year}: forest cleared before {config.WORLDCOVER_YEAR} is missing from the mask, "
+        "so that loss can be neither detected nor evaluated."
+    )
 
 
 def tile_name(lat_sw: int, lon_sw: int) -> str:

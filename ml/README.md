@@ -60,7 +60,8 @@ python -m pipeline.run `
 Useful flags: `--threshold -0.25` (dNDVI threshold), `--min-area-ha 1.0`,
 `--run-id my_run` (letters, digits, `_`, `-`; an existing folder is refused
 unless `--overwrite`), `--source local --inputs-dir data/inputs`,
-`--update-docs` (with `--evaluate`: rebuild the table in `docs/validation.md`
+`--allow-old-mask` (evaluate a "before" period that starts before 2021,
+the WorldCover year; otherwise refused), `--update-docs` (with `--evaluate`: rebuild the table in `docs/validation.md`
 from all runs in `data/results`), `-v` (debug logs). Expected failures (bad AOI,
 too cloudy, auth missing, network) print one error line and exit with code 2.
 

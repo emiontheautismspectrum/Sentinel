@@ -74,6 +74,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--source", choices=("copernicus", "local"), default="copernicus")
     p.add_argument("--inputs-dir", type=Path, default=config.INPUTS_DIR, help="folder with GeoTIFFs for --source local")
     p.add_argument("--evaluate", action="store_true", help="compare with Hansen GFC and write metrics.json")
+    p.add_argument(
+        "--allow-old-mask", action="store_true",
+        help=f"with --evaluate: accept a 'before' period that starts before the forest mask year ({config.WORLDCOVER_YEAR})",
+    )
     p.add_argument("--update-docs", action="store_true", help="with --evaluate: refresh the table in docs/validation.md")
     p.add_argument("--threshold", type=float, default=config.DNDVI_THRESHOLD, help="dNDVI loss threshold")
     p.add_argument("--min-area-ha", type=float, default=config.MIN_PATCH_HA, help="drop patches smaller than this")
@@ -126,6 +130,13 @@ def run(args: argparse.Namespace) -> Path:
                 )
     warnings: list[str] = []
     if msg := season_warning(before_p, after_p):
+        log.warning(msg)
+        warnings.append(msg)
+    from .reference.worldcover import mask_age_warning
+
+    if msg := mask_age_warning(before_p):
+        if args.evaluate and not args.allow_old_mask:
+            raise PipelineError(f"{msg} Refusing --evaluate; pass --allow-old-mask to evaluate anyway.")
         log.warning(msg)
         warnings.append(msg)
 
@@ -288,6 +299,7 @@ def _run_steps(args, aoi, aoi_mask, before_p, after_p, run_id: str, out_dir: Pat
                     "warnings": ref_warnings,
                 },
                 "forest_before_ha": round(forest_area, 2),
+                "warnings": list(result.get("warnings", [])),  # same run-level warnings as result.json
                 **metrics,
             }
             (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")

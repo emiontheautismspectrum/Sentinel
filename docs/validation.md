@@ -128,8 +128,12 @@ Written by hand from the run outputs; the threshold stayed at the default -0.20.
   sparse juniper or saxaul stands may be missing from the reference, so real
   clearing there shows up as false positives. In Uzbekistan Hansen maps very
   little loss overall, which makes recall and precision unstable on small AOIs.
-- **Forest mask date.** WorldCover is 2021; forest gained or lost between 2021 and
-  the "before" period is not reflected.
+- **Forest mask date.** The forest mask is WorldCover 2021, whatever the periods.
+  Forest gained or lost between 2021 and the "before" period is not reflected.
+  If the "before" period starts before 2021, forest cleared before 2021 is missing
+  from the mask, so that loss can be neither detected nor evaluated. Such runs get a
+  warning in `result.json` and `metrics.json`, and `--evaluate` refuses them unless
+  `--allow-old-mask` is passed.
 - **Cloud gaps.** Pixels without any cloud-free observation in a period are
   excluded; residual undetected clouds or haze lower NDVI and create false loss.
 - **Mountain shadows.** SCL cast shadows (class 2) are kept, because in mountains
