@@ -81,6 +81,7 @@ def test_label_window_beyond_coverage_computes_no_scores(scenario):
     assert all(m[k] is None for k in ("precision", "recall", "f1", "iou"))
     assert m["loss_area_ha"]["pipeline"] == pytest.approx(16.0) and m["loss_area_ha"]["hansen_in_domain"] is None
     assert "not computed" in m["reference"]["warnings"][0]
+    assert not (sc.results / "none" / "hansen_loss.tif").exists()  # no all-zero label raster without labels
 
 
 def test_existing_run_folder_is_refused_and_kept(scenario):
@@ -144,7 +145,9 @@ def test_old_before_period_needs_allow_old_mask_for_evaluation(scenario, caplog)
         warnings = json.loads((out / name).read_text())["warnings"]
         assert any("WorldCover 2021" in w and "2019" in w for w in warnings), name
 
-    assert sc.cli(b, a, "--run-id", "no_eval") == 0  # without --evaluate: warning only
+    caplog.clear()
+    assert sc.cli(b, a, "--run-id", "no_eval", "--allow-old-mask") == 0  # without --evaluate: warning only
+    assert "--allow-old-mask has no effect without --evaluate" in caplog.text
     assert any("WorldCover 2021" in w for w in json.loads((sc.results / "no_eval" / "result.json").read_text())["warnings"])
 
 

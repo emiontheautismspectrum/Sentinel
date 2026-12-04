@@ -182,6 +182,8 @@ def run(args: argparse.Namespace) -> Path:
         warnings.append(msg)
     from .reference.worldcover import mask_age_warning
 
+    if args.allow_old_mask and not args.evaluate:
+        log.warning("--allow-old-mask has no effect without --evaluate (the mask age is only a warning then).")
     if msg := mask_age_warning(before_p):
         if args.evaluate and not args.allow_old_mask:
             raise PipelineError(f"{msg} Refusing --evaluate; pass --allow-old-mask to evaluate anyway.")
@@ -326,8 +328,11 @@ def _run_steps(args, aoi, aoi_mask, before_p, after_p, run_id: str, out_dir: Pat
         with step("validation"):
             y0, y1 = label_years(before_p, after_p)
             label = loss_label(hansen.lossyear, y0, y1)
-            write_geotiff(out_dir / "hansen_loss.tif", [label & aoi_mask], aoi.grid, names=[f"hansen_loss_{y0}_{y1}"])
             coverage, coverage_msg = label_coverage(y0, y1)
+            if coverage != "none":  # with no labels at all an all-zero raster would look like "no loss"
+                write_geotiff(
+                    out_dir / "hansen_loss.tif", [label & aoi_mask], aoi.grid, names=[f"hansen_loss_{y0}_{y1}"]
+                )
             metrics = evaluate(
                 patches.mask, model.loss, label, forest, aoi_mask, model.decidable, aoi.grid,
                 labels_available=coverage != "none",

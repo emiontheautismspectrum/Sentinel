@@ -26,21 +26,26 @@ On Linux/macOS use `source ml/.venv/bin/activate`; everything else is the same.
 
 Copy `ml/.env.example` to `ml/.env` (gitignored) and fill in what you need.
 
-- **Copernicus Data Space (required for `--source copernicus`).**
-  - Interactive (default): leave `OPENEO_AUTH_CLIENT_ID/SECRET` empty. The first
-    run prints a login URL (OIDC device code flow); log in with your CDSE account in
-    the browser. The openeo client stores a refresh token in its own config folder,
-    so later runs do not ask again.
-  - Non-interactive: set `OPENEO_AUTH_CLIENT_ID` and `OPENEO_AUTH_CLIENT_SECRET`
-    (OIDC client credentials flow; CDSE documents registering personal OAuth
-    clients in the dashboard at https://shapps.dataspace.copernicus.eu/dashboard).
-    `OPENEO_AUTH_PROVIDER_ID` is only needed for a non-default provider.
-  - `--non-interactive` (the default when stdin is not a terminal, e.g. a
-    scheduled job or a backend worker) never starts a browser login: without
-    both client variables the run stops at once with a clear error. Setting only
-    one of the two variables is always an error. Use `--interactive` to allow the
-    browser login or a stored refresh token from a non-terminal shell. Runs whose
-    Sentinel-2 data is already cached need no credentials at all.
+- **Copernicus Data Space (needed only to download new Sentinel-2 data; runs
+  whose data is already in `data/cache/` need no login).** Two ways to log in:
+  - *Browser login (personal use).* Leave `OPENEO_AUTH_CLIENT_ID` and
+    `OPENEO_AUTH_CLIENT_SECRET` empty. The first download prints a login URL
+    (OIDC device code flow); log in with your CDSE account. The openeo client keeps
+    a refresh token in its own config folder, so later downloads do not ask again.
+  - *Client credentials (scripts, servers).* Set both `OPENEO_AUTH_CLIENT_ID` and
+    `OPENEO_AUTH_CLIENT_SECRET` (OIDC client credentials flow; CDSE documents
+    registering personal OAuth clients at
+    https://shapps.dataspace.copernicus.eu/dashboard). `OPENEO_AUTH_PROVIDER_ID` is
+    needed only for a non-default provider. Setting only one of the two variables
+    is always an error.
+
+  Whether a browser login may start depends on the mode. In a terminal the run is
+  interactive. When stdin is not a terminal (a scheduled job, a backend worker,
+  stdin redirected from `NUL` or `/dev/null`, an IDE or agent shell) it is
+  non-interactive: no browser login, and without client credentials the download
+  stops at once with a clear error. `--interactive` / `--non-interactive`
+  override the detection; use `--interactive` from a non-terminal shell to reuse
+  the stored refresh token.
 - **Google Earth Engine (optional).** Set `EE_PROJECT` to your Cloud project and run
   `earthengine authenticate` once. Then Hansen GFC is read through Earth Engine;
   without it the public Hansen tiles are downloaded directly. ESA WorldCover is
@@ -60,9 +65,11 @@ python -m pipeline.run `
 Useful flags: `--threshold -0.25` (dNDVI threshold), `--min-area-ha 1.0`,
 `--run-id my_run` (letters, digits, `_`, `-`; an existing folder is refused
 unless `--overwrite`), `--source local --inputs-dir data/inputs`,
-`--allow-old-mask` (evaluate a "before" period that starts before 2021,
-the WorldCover year; otherwise refused), `--update-docs` (with `--evaluate`: rebuild the table in `docs/validation.md`
-from all runs in `data/results`), `-v` (debug logs). Expected failures (bad AOI,
+`--allow-old-mask` (with `--evaluate`: evaluate a "before" period that starts
+before 2021, the WorldCover year; otherwise refused), `--allow-outside-region`
+(accept an AOI centroid outside lat 30..50 / lon 50..90, otherwise refused as
+likely swapped coordinates), `--update-docs` (with `--evaluate`: rebuild the
+tables in `docs/validation.md` from all runs in `data/results`), `-v` (debug logs). Expected failures (bad AOI,
 too cloudy, auth missing, network) print one error line and exit with code 2.
 
 `SENTINEL_DATA_DIR` (environment or `ml/.env`) moves `data/` elsewhere. AOIs are
