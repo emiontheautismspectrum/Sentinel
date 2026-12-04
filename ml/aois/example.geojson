@@ -1,0 +1,25 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "example",
+        "placeholder": true,
+        "note": "PLACEHOLDER AOI for testing the pipeline, not a curated study site. ~3.4 x 3.4 km on the Syr Darya floodplain, Mingbulak District, Namangan Region, Uzbekistan. Chosen because Hansen GFC v1.13 maps a small (~11 ha) loss patch here in 2024. Replace with the team's real AOIs."
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [71.559, 40.8507],
+            [71.599, 40.8507],
+            [71.599, 40.8807],
+            [71.559, 40.8807],
+            [71.559, 40.8507]
+          ]
+        ]
+      }
+    }
+  ]
+}

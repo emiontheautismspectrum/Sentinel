@@ -1,0 +1,192 @@
+# ML pipeline: forest loss from Sentinel-2
+
+Command-line pipeline that takes one area of interest (AOI) and two date periods,
+downloads Sentinel-2 L2A imagery, removes clouds, builds median composites,
+computes vegetation indices, flags forest loss with a dNDVI threshold, turns the
+loss into polygons with areas in hectares, writes map layers and, optionally,
+compares the result with Hansen Global Forest Change.
+
+No model training in this stage; results are files under `data/` (not in git).
+
+## Setup (Windows PowerShell, Python 3.11)
+
+Run from the repository root:
+
+```powershell
+python -m venv ml\.venv
+ml\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r ml\requirements.txt
+pip install -e ml            # makes `python -m pipeline.run` work from the repo root
+```
+
+On Linux/macOS use `source ml/.venv/bin/activate`; everything else is the same.
+
+## Credentials
+
+Copy `ml/.env.example` to `ml/.env` (gitignored) and fill in what you need.
+
+- **Copernicus Data Space (required for `--source copernicus`).**
+  - Interactive (default): leave `OPENEO_AUTH_CLIENT_ID/SECRET` empty. The first
+    run prints a login URL (OIDC device code flow); log in with your CDSE account in
+    the browser. The openeo client stores a refresh token in its own config folder,
+    so later runs do not ask again.
+  - Non-interactive: set `OPENEO_AUTH_CLIENT_ID` and `OPENEO_AUTH_CLIENT_SECRET`
+    (OIDC client credentials flow; CDSE documents registering personal OAuth
+    clients in the dashboard at https://shapps.dataspace.copernicus.eu/dashboard).
+    `OPENEO_AUTH_PROVIDER_ID` is only needed for a non-default provider.
+- **Google Earth Engine (optional).** Set `EE_PROJECT` to your Cloud project and run
+  `earthengine authenticate` once. Then Hansen GFC is read through Earth Engine;
+  without it the public Hansen tiles are downloaded directly. ESA WorldCover is
+  always read directly from its public bucket. No other credentials are needed.
+
+## Run
+
+```powershell
+python -m pipeline.run `
+  --aoi ml/aois/example.geojson `
+  --before 2023-06-01/2023-08-31 `
+  --after 2024-06-01/2024-08-31 `
+  --source copernicus `
+  --evaluate
+```
+
+Useful flags: `--threshold -0.25` (dNDVI threshold), `--min-area-ha 1.0`,
+`--run-id my_run`, `--source local --inputs-dir data/inputs`, `--update-docs`
+(refresh the table in `docs/validation.md`), `-v` (debug logs). Expected failures
+(bad AOI, too cloudy, auth missing) print one error line and exit with code 2.
+
+`ml/aois/example.geojson` is a **placeholder** AOI (3.4 x 3.4 km on the Syr Darya
+floodplain, Namangan Region), chosen only because Hansen maps a small 2024 loss
+patch there. Replace it with the team's real AOIs.
+
+Tests (no network): `pytest ml`
+
+### Outputs: `data/results/<run_id>/`
+
+| File | Content |
+|---|---|
+| `result.json` | contract for backend/frontend (below) |
+| `metrics.json` | validation metrics (with `--evaluate`) |
+| `before_rgb.png`, `after_rgb.png`, `loss_mask.png` | map layers, EPSG:3857, transparent where no data |
+| `polygons.geojson` | same polygons as in `result.json` |
+| `composite_{before,after}.tif`, `..._count.tif` | median reflectance (6 bands) and number of clear observations |
+| `indices_{before,after}.tif` | NDVI, NBR, NDMI |
+| `forest_before.tif`, `dndvi.tif`, `loss_mask.tif`, `hansen_loss.tif` | intermediate rasters in the UTM grid |
+
+Downloads are cached in `data/cache/` (Sentinel-2 per AOI + period + bands, and
+reference rasters per grid), so reruns do not download again.
+
+### result.json
+
+```json
+{
+  "job_id": "<run_id>",
+  "aoi_id": "<aoi name>",
+  "period_before": "YYYY-MM-DD/YYYY-MM-DD",
+  "period_after": "YYYY-MM-DD/YYYY-MM-DD",
+  "stats": { "forest_area_ha": 0.0, "loss_area_ha": 0.0, "loss_percent": 0.0 },
+  "polygons": { "type": "FeatureCollection", "features": [] },
+  "layers": {
+    "before_rgb": "/layers/<run_id>/before_rgb.png",
+    "after_rgb": "/layers/<run_id>/after_rgb.png",
+    "loss_mask": "/layers/<run_id>/loss_mask.png",
+    "bounds": [[0.0, 0.0], [0.0, 0.0]]
+  },
+  "model": { "version": "threshold_v1", "params": {} }
+}
+```
+
+- `polygons`: EPSG:4326, one feature per loss patch, largest first, with feature
+  `id` and properties `area_ha`, `cause` (null), `became` (null), `confidence`
+  (null for the threshold model).
+- `loss_percent` = loss area / forest area before x 100. If forest area is 0 it is
+  0 and a `warnings` list is added. `warnings` is optional and also carries the
+  "periods cover different months" warning.
+- Layer URLs are `/layers/<run_id>/<name>.png`; the files are in
+  `data/results/<run_id>/`, so the backend serves that folder under `/layers/`.
+- `bounds` = `[[south, west], [north, east]]` in EPSG:4326 of the PNGs.
+
+## What each step does
+
+| Step | Module | What it does |
+|---|---|---|
+| AOI | `aoi.py` | Reads one Polygon (EPSG:4326), checks validity and the 100 km2 limit, picks the UTM zone of its centroid and builds a 10 m grid snapped to whole pixels. All raster work and areas use this CRS. |
+| Fetch | `sources/copernicus.py` | Runs an openEO batch job on CDSE: `load_collection(SENTINEL2_L2A, bands, bbox, period, max_cloud_cover=80)` -> `resample_spatial(10 m, UTM, nearest)` -> one GeoTIFF per date, cached. |
+| Fetch (offline) | `sources/local_files.py` | Same contract from GeoTIFFs in `data/inputs/` (see below). |
+| Cloud mask | `processing/cloud_mask.py` | Drops observations whose SCL class is 0, 1, 3, 8, 9, 10 or 11, or whose reflectance is no data. |
+| Composite | `processing/composite.py` | Per-pixel median of the clear observations plus their count; fails if more than 30 % of the AOI has no clear observation. |
+| Indices | `processing/indices.py` | NDVI, NBR, NDMI; zero denominators and no data become NaN without numpy warnings. |
+| Forest mask | `reference/worldcover.py` | ESA WorldCover 2021 class 10 (Tree cover), nearest-neighbour onto the grid. |
+| Detection | `models/threshold.py` | Loss = forest before AND dNDVI <= -0.20 (default, `config.py`), only where NDVI exists in both periods. |
+| Polygons | `postprocess/vectorize.py`, `area.py` | Polygonizes the mask (4-connectivity), drops patches < 0.5 ha, areas in hectares from the UTM geometry, exports EPSG:4326. |
+| Layers | `layers.py` | RGB (B04/B03/B02) with a shared 2-98 % stretch and the loss mask, warped to EPSG:3857 and saved as RGBA PNGs. |
+| Reference | `reference/hansen.py` | Hansen GFC `lossyear` and `treecover2000`, nearest-neighbour from 30 m to 10 m; label = loss year in [end year of before, start year of after]. |
+| Validation | `validation.py`, `report.py` | Precision, recall, F1, IoU, confusion matrix and loss areas inside the forest mask; `python -m pipeline.report` fills the table in `docs/validation.md`. |
+
+All thresholds and defaults are in `pipeline/config.py`.
+
+### Reflectance scaling
+
+Reflectance = DN x 0.0001. Sentinel-2 L2A products from processing baseline 04.00
+(25 Jan 2022) carry a `BOA_ADD_OFFSET` (SentiWiki, S2 products). The CDSE openEO
+`SENTINEL2_L2A` collection metadata (`summaries.raster:bands`) states
+`scale 0.0001, offset 0` for every spectral band, i.e. the backend already removes
+that offset, so no offset is applied (`S2_DN_OFFSET = 0`).
+
+### Local input format (`--source local`)
+
+One GeoTIFF per acquisition date anywhere under `data/inputs/`, the date in the
+file name as `YYYY-MM-DD` or `YYYYMMDD`. Bands B02, B03, B04, B08, B11, B12 (DN,
+scale 0.0001, offset 0, 0 = no data) and SCL, identified by band descriptions or,
+without descriptions, exactly these 7 bands in this order. Any CRS/resolution;
+bands are resampled onto the 10 m grid with nearest neighbour. A Copernicus cache
+folder (`data/cache/s2/<key>/`) is itself a valid input folder.
+
+## Deviations from the brief
+
+- **Package versions.** The newest releases of rasterio (1.5.x), numpy (2.5.x)
+  and pyproj (3.8.x) require Python >= 3.12, so the newest versions that support
+  Python 3.11 are pinned (rasterio 1.4.4, numpy 2.4.6, pyproj 3.7.2). All others
+  are the current releases as of 2026-12-04.
+- **Extra setup step** `pip install -e ml` (with a minimal `ml/pyproject.toml`) so
+  the brief's command `python -m pipeline.run --aoi ml/aois/...` works from the
+  repository root.
+- **Extra modules** beyond the suggested layout: `errors.py`, `period.py`,
+  `raster_io.py`, `result.py` (result.json contract + checker), `report.py`
+  (docs table generator), `reference/_warp.py` (shared tile reader).
+- **SCL class 1** (saturated or defective) is masked in addition to the classes
+  listed in the brief. Class 2 (cast shadows) is kept.
+- **20 m bands** (B11, B12, SCL) are put on the 10 m grid with nearest neighbour,
+  not interpolated, so no new reflectance values are invented and SCL stays
+  categorical.
+- **Map layers are in EPSG:3857**, not in the UTM grid: web maps draw image
+  overlays linearly in Web Mercator, so a UTM image would be rotated relative to
+  the polygons. `bounds` keep the requested `[[south, west], [north, east]]` form.
+- **result.json** additionally has an optional `warnings` list (the brief asks for
+  it when forest area is 0; it is also used for the season warning) and a
+  standard GeoJSON `id` on each feature.
+- **Layer files location**: written to `data/results/<run_id>/` next to
+  `result.json`; the backend maps `/layers/<run_id>/` to that folder.
+- **ESA WorldCover** is read only by direct download (public Cloud Optimized
+  GeoTIFFs); Earth Engine is used only for Hansen, as the fallback order in the
+  brief describes.
+- **Evaluation domain** excludes forest pixels without a clear observation instead
+  of counting them as "no loss"; their number is reported.
+- **Hansen version**: the latest is GFC-2025-v1.13 (loss up to 2025; Earth Engine
+  asset `UMD/hansen/global_forest_change_2025_v1_13`). Its download page still says
+  "1-20" for `lossyear` while the Earth Engine catalog says 1-25 for 2001-2025; the
+  code follows the catalog (value k = year 2000 + k).
+- **openEO endpoint**: CDSE documents two endpoints; the core one
+  (`openeo.dataspace.copernicus.eu`) is used, overridable with `OPENEO_URL`.
+- **openEO download**: a batch job (one GeoTIFF per date) instead of a synchronous
+  download, because a time series cannot be returned as a single GeoTIFF; cloud
+  masking and compositing run locally so both sources share one code path.
+
+## AI assistance
+
+Significant AI-generated parts: the code in `ml/pipeline/`, the tests in
+`ml/tests/`, this README and `docs/validation.md` were generated with Claude Code
+(Claude Opus 5.5) from the team's written brief, which fixed the method, the
+stack, the steps and the output contract. The team reviews it and must be able to
+explain every step listed above.
