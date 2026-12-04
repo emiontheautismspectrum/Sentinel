@@ -13,3 +13,9 @@ requests==2.34.2
 pillow==13.0.0
 python-dotenv==1.2.4
 pytest==9.2.0
+# Stage 2 (Random Forest), checked on PyPI 2026-12-04
+scikit-learn==1.9.1
+scipy==1.17.1
+joblib==1.6.0
+pyarrow==26.0.1
+zstandard==0.25.0

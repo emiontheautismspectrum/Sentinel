@@ -11,7 +11,7 @@ description = "Sentinel-2 forest loss detection pipeline (threshold baseline + H
 requires-python = ">=3.11"
 
 [tool.setuptools.packages.find]
-include = ["pipeline*"]
+include = ["pipeline*", "training*", "validation*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

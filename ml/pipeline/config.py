@@ -134,7 +134,94 @@ RGB_STRETCH_PERCENTILES = (2.0, 98.0)
 LOSS_RGBA = (230, 25, 75, 255)
 
 # --------------------------------------------------------------------------- misc
-RANDOM_SEED = 42  # no randomness in this stage; kept for later models
+RANDOM_SEED = 42  # every random choice (tile subset, pixel sampling, RF, label points)
+
+# --------------------------------------------------------------------------- Ukraine dataset
+# Training data: "Satellite Forest Change Detection" (Hugging Face dataset
+# Moriae/ukraine-forest-change-detection, CC BY-NC-SA 4.0). See ml/README.md.
+UKR_REPO = "Moriae/ukraine-forest-change-detection"
+UKR_HF_URL = "https://huggingface.co/datasets/" + UKR_REPO + "/resolve/{revision}/{path}"
+UKR_HF_TREE_URL = "https://huggingface.co/api/datasets/" + UKR_REPO + "/tree/{revision}/{path}"
+# Release with the three tar.zst archives and metadata.csv (2026-05-18).
+UKR_REVISION = "8ba43bafc179d342d323d2422ea491ac1816a4d8"
+# Earlier, partial upload of loose GeoTIFFs (2026-05-17); used only for label files
+# of the train and val splits, whose labels sit at the very end of the archives.
+UKR_LOOSE_REVISION = "407685b3bc9863ebb43d7d55050dd5c648c5e088"
+UKR_ARCHIVES = {s: f"dataset_{s}.tar.zst" for s in ("train", "val", "test")}
+UKR_DIR = DATA_DIR / "ukraine"
+# Only the 2017-2020 pair is used: in train and val both of its images are in the
+# first half of each archive (the 2020 image is also the "A" image of the 2020-2024
+# pair of the same tile), so the second half need not be streamed. See README.
+UKR_PERIOD = "2017-2020"
+UKR_SECOND_PERIOD = "2020-2024"
+# Tiles kept per split (the full dataset is 93 GB; the subset stays below 10 GB).
+UKR_MAX_TILES = {"train": 500, "val": 250, "test": 300}
+UKR_MAX_STORED_GB = 10.0
+# Train tiles are stratified by the dataset's change class x tile-id bin (tile ids
+# are ordered by region, so id bins stand in for regions).
+UKR_TRAIN_ID_BINS = 5
+# Val tiles whose 2017-2020 "B" image is also fetched to prove B(2017-2020) == A(2020-2024).
+UKR_VERIFY_B_TILES = 5
+UKR_STREAM_CHUNK_MB = 8
+UKR_STREAM_WORKERS = 3
+UKR_HTTP_RETRIES = 30
+# Dataset bands (channels 1-6 of every A/B tile) and their pipeline names.
+UKR_BANDS = ("B2", "B3", "B4", "B8", "B11", "B12")
+UKR_TO_PIPELINE_BAND = dict(zip(UKR_BANDS, S2_SPECTRAL_BANDS))
+# Forest-before mask for Ukraine tiles (no WorldCover before 2020): Hansen
+# treecover2000 >= this and no Hansen loss before the first year of the pair.
+UKR_FOREST_TREECOVER_MIN = 30
+# Earth Engine project for Hansen on the Ukraine tiles (EE_PROJECT in the
+# environment wins); the tiles are small, so EE avoids 10x10 degree downloads.
+EE_PROJECT_DEFAULT = "sentinel-uzspace"
+
+# --------------------------------------------------------------------------- Random Forest
+ARTIFACTS_DIR = ML_DIR / "artifacts"  # gitignored: rf_<version>.joblib + rf_<version>.json
+TRAINING_DIR = DATA_DIR / "training"  # sampled pixels (parquet) + manifests
+RF_VERSION = "rf_v1"
+MODEL_CHOICES = ("threshold", "rf")
+MODEL_DEFAULT = "threshold"  # stays until RF beats the threshold on Level 1 and Level 2
+# Pixel sampling: all positive train pixels + this many negatives per positive.
+SAMPLE_NEG_PER_POS = 5
+# Val keeps the natural class balance; a uniform share of its domain pixels is
+# enough for the threshold choice and keeps prediction fast.
+SAMPLE_VAL_FRACTION = 0.25
+# Sized to train in about a minute on a 6-core laptop CPU: each tree sees a
+# bootstrap sample of max_samples pixels.
+RF_PARAMS = {
+    "n_estimators": 150,
+    "max_depth": 24,
+    "min_samples_leaf": 5,
+    "max_features": "sqrt",
+    "max_samples": 300_000,
+    "class_weight": "balanced",
+    "n_jobs": -1,
+}
+# Candidate probability thresholds scanned on the val split (F1 maximum wins).
+RF_THRESHOLD_GRID = tuple(round(0.05 + 0.01 * i, 2) for i in range(91))  # 0.05 .. 0.95
+RF_PREDICT_BATCH = 2_000_000  # pixels per predict_proba call (memory bound)
+
+# --------------------------------------------------------------------------- metrics
+# Boundary-tolerant metrics: a pixel counts as matched if a pixel of the other
+# mask lies within this distance (pixel centres, Euclidean). Fixed, never tuned:
+# 30 m is one Hansen pixel, 3 pipeline pixels.
+TOLERANCE_M = 30.0
+
+# --------------------------------------------------------------------------- label sheets (Level 1)
+# AOIs with manual reference points and their periods (the stage 1 runs).
+LEVEL1_AOIS = {
+    "uz_test_zaamin": ("2021-06-01/2021-08-31", "2022-06-01/2022-08-31"),
+    "uz_demo_namangan": ("2023-06-01/2023-08-31", "2024-06-01/2024-08-31"),
+}
+LABEL_SHEET_DIR = DATA_DIR / "label_sheets"
+LABEL_SHEET_N = 100
+# Share of points per stratum; the "predicted loss" stratum is the union of both
+# models' loss masks, so neither model is favoured.
+LABEL_STRATA = {"predicted_loss": 0.5, "predicted_no_loss": 0.5}
+LABEL_CHIP_M = 300  # chip side in metres
+LABEL_CHIP_PX = 160  # chip side in screen pixels (PNG is upsampled with nearest)
+LABEL_CHOICES = ("loss", "no_loss", "unsure")
+CONFIDENCE_LEVEL = 0.95
 GDAL_REMOTE_ENV = {
     "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
     "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif",
