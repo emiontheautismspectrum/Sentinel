@@ -172,22 +172,31 @@ UKR_REVISION = "8ba43bafc179d342d323d2422ea491ac1816a4d8"
 UKR_LOOSE_REVISION = "407685b3bc9863ebb43d7d55050dd5c648c5e088"
 UKR_ARCHIVES = {s: f"dataset_{s}.tar.zst" for s in ("train", "val", "test")}
 UKR_DIR = DATA_DIR / "ukraine"
-# Only the 2017-2020 pair is used: in train and val both of its images are in the
-# first half of each archive (the 2020 image is also the "A" image of the 2020-2024
-# pair of the same tile), so the second half need not be streamed. See README.
+# Only the 2017-2020 pair is used. In train and val its 2020 image is also the "A"
+# image of the 2020-2024 pair of the same tile, so both images lie in the A part of
+# the archive. See README.
 UKR_PERIOD = "2017-2020"
 UKR_SECOND_PERIOD = "2020-2024"
-# Tiles kept per split (the full dataset is 93 GB; the subset stays below 10 GB).
-UKR_MAX_TILES = {"train": 500, "val": 250, "test": 300}
+# Subset (the full dataset is 93 GB). Tiles per split, and hard caps on what is
+# downloaded by training.fetch (network bytes) and what is stored.
+UKR_MAX_TILES = {"train": 150, "val": 50, "test": 50}
+UKR_MAX_DOWNLOAD_GB = 10.0
 UKR_MAX_STORED_GB = 10.0
-# Train tiles are stratified by the dataset's change class x tile-id bin (tile ids
-# are ordered by region, so id bins stand in for regions).
-UKR_TRAIN_ID_BINS = 5
-# Val tiles whose 2017-2020 "B" image is also fetched to prove B(2017-2020) == A(2020-2024).
+# Archives are read in windows from the middle (training/zstd_seek.py): bytes per
+# window, calibration probes per archive part, windows per id bin at most.
+UKR_WINDOW_MB = 30
+UKR_PROBE_MB = 8
+UKR_CALIBRATION_PROBES = 8
+UKR_MAX_WINDOWS_PER_BIN = 5
+# Tile ids are ordered by region (dataset card + metadata), so equal-width id bins
+# stand in for regions; every bin gets the same tile quota.
+UKR_ID_BINS = {"train": 10, "val": 4, "test": 5}
+# Val tiles whose 2017-2020 "B" image is read to prove B(2017-2020) == A(2020-2024).
 UKR_VERIFY_B_TILES = 5
-UKR_STREAM_CHUNK_MB = 8
-UKR_STREAM_WORKERS = 3
 UKR_HTTP_RETRIES = 30
+# Per-file check against metadata.csv: mean of channel 7 (NDVI) and 8 (NBR) of an
+# image must equal the NDVI_/NBR_start (A) or _end (B) columns within this.
+UKR_METADATA_TOL = 1e-5
 # Dataset bands (channels 1-6 of every A/B tile) and their pipeline names.
 UKR_BANDS = ("B2", "B3", "B4", "B8", "B11", "B12")
 UKR_TO_PIPELINE_BAND = dict(zip(UKR_BANDS, S2_SPECTRAL_BANDS))

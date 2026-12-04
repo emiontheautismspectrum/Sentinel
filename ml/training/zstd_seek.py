@@ -1,0 +1,220 @@
+"""Read members of a remote tar.zst archive from the middle, without the bytes before them.
+
+A zstd frame is a chain of blocks, each with a 3-byte header (last-block flag,
+type, size <= 128 KiB). Given a window of compressed bytes fetched with an HTTP
+range request:
+1. find the block chain: the first offset from which consecutive block headers
+   are valid and run to the end of the window (a random offset fails within a
+   few headers);
+2. decode from the first block that does not depend on entropy tables of earlier,
+   unseen blocks, inside a synthetic frame header with the archive's window size
+   and a zero-filled dictionary standing in for the unseen history;
+3. decode the window a second time, starting a few blocks later and with a
+   different stand-in history; a byte that depends on anything unseen (data
+   before the window, the repeat offsets at a start) differs between the two
+   decodings, and wrong bytes can travel far through chained back-references,
+   so only bytes on which both decodings agree are trusted;
+4. find tar headers (checksum-verified) in the decoded bytes and cut out the
+   members that lie completely inside and consist only of trusted bytes.
+`training.fetch` still checks every image against the per-file statistics in the
+dataset's metadata.csv.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass, field
+
+import requests
+import zstandard
+
+from pipeline.errors import PipelineError
+
+log = logging.getLogger(__name__)
+
+MAGIC = b"\x28\xb5\x2f\xfd"
+MAX_BLOCK = 128 * 1024
+TAR_BLOCK = 512
+
+
+@dataclass
+class RemoteArchive:
+    url: str
+    retries: int = 30
+    size: int = 0
+    window_descriptor: int = 0
+    window_size: int = 0
+    bytes_downloaded: int = 0
+    _session: requests.Session = field(default_factory=requests.Session, repr=False)
+
+    def open(self) -> "RemoteArchive":
+        r = self._session.head(self.url, allow_redirects=True, timeout=(30, 120))
+        r.raise_for_status()
+        self.size = int(r.headers["content-length"])
+        head = self.get(0, 32)
+        if head[:4] != MAGIC:
+            raise PipelineError(f"{self.url} is not a zstd stream")
+        fhd = head[4]
+        if fhd & 0x20 or fhd & 0x03:  # single segment (no window descriptor) or dictionary id
+            raise PipelineError(f"{self.url}: unsupported zstd frame header 0x{fhd:02x}")
+        self.window_descriptor = head[5]
+        exp, mant = self.window_descriptor >> 3, self.window_descriptor & 7
+        base = 1 << (10 + exp)
+        self.window_size = base + (base // 8) * mant
+        return self
+
+    def get(self, start: int, length: int) -> bytes:
+        end = min(self.size or start + length, start + length) - 1
+        for attempt in range(self.retries):
+            try:
+                with self._session.get(self.url, headers={"Range": f"bytes={start}-{end}"}, stream=True,
+                                       timeout=(30, 120)) as r:
+                    if r.status_code != 206:  # never read a full-file reply into memory
+                        raise requests.HTTPError(f"range request answered with HTTP {r.status_code}")
+                    data = r.raw.read(end - start + 1, decode_content=True)
+                if len(data) != end - start + 1:
+                    raise requests.HTTPError(f"short read {len(data)} of {end - start + 1} bytes")
+                self.bytes_downloaded += len(data)
+                return data
+            except (requests.RequestException, OSError) as exc:
+                wait = min(60, 2 ** attempt)
+                log.warning("range %d+%d failed (%s), retry in %ss", start, length, exc, wait)
+                time.sleep(wait)
+        raise PipelineError(f"range {start}+{length} of {self.url} failed {self.retries} times")
+
+
+def block_chain(buf: bytes, scan: int = MAX_BLOCK + 3, min_blocks: int = 8) -> list[tuple[int, int, int]]:
+    """[(offset, block type, bytes after the header)] of the first chain of valid block
+    headers that runs to the end of buf (or to a last-block flag)."""
+    n = len(buf)
+    for start in range(min(scan, n - 3)):
+        pos, chain = start, []
+        ok = True
+        while pos + 3 <= n:
+            h = int.from_bytes(buf[pos:pos + 3], "little")
+            btype, bsize = (h >> 1) & 3, h >> 3
+            if btype == 3 or bsize > MAX_BLOCK:
+                ok = False
+                break
+            body = 1 if btype == 1 else bsize
+            chain.append((pos, btype, body))
+            pos += 3 + body
+            if h & 1:  # last block of the frame
+                break
+        if ok and len(chain) >= min_blocks:
+            return chain
+    raise PipelineError("no zstd block chain found in the window")
+
+
+def _fill(window_size: int, seed: int) -> bytes:
+    """Stand-in for the unseen history: zeros, or bytes 1..255 that are never 0."""
+    if seed == 0:
+        return b"\0" * window_size
+    import numpy as np
+
+    return np.random.default_rng(seed).integers(1, 256, window_size, dtype=np.uint8).tobytes()
+
+
+def _decode_from(buf: bytes, blocks: list[tuple[int, int, int]], first: int, window_descriptor: int,
+                 window_size: int, seed: int) -> tuple[bytes, list[int]] | None:
+    """Decode blocks[first:] after a synthetic frame header. Returns (output, output
+    length before each decoded block and after the last), or None if the start fails."""
+    header = MAGIC + bytes([0x00, window_descriptor])
+    prefix = zstandard.ZstdCompressionDict(_fill(window_size, seed), dict_type=zstandard.DICT_TYPE_RAWCONTENT)
+    d = zstandard.ZstdDecompressor(dict_data=prefix, max_window_size=max(window_size, 1 << 20)).decompressobj()
+    out, cum = bytearray(), [0]
+    try:
+        for j, (pos, _, body) in enumerate(blocks[first:]):
+            piece = buf[pos:pos + 3 + body]
+            out += d.decompress(header + piece if j == 0 else piece)
+            cum.append(len(out))
+    except zstandard.ZstdError:
+        if len(cum) < 8:
+            return None  # this start needs entropy tables of earlier blocks
+        log.debug("decode stopped after %d blocks", len(cum) - 1)
+    return bytes(out), cum
+
+
+def decode_window(buf: bytes, chain: list[tuple[int, int, int]], window_descriptor: int, window_size: int,
+                  gap: int = 4):
+    """Decode a window twice and keep only what both decodings agree on.
+
+    Decoding A starts at the first block that decodes, with a zero history; B starts
+    at least `gap` blocks later, with a different (never zero) history. Bytes that
+    depend on data before the window, or on the unknown repeat offsets at a start,
+    come out differently in A and B, so a byte equal in both is the true byte.
+    Returns (B's output, B's per-block output offsets, index of B's first block,
+    boolean array: B's byte agrees with A's).
+    """
+    import numpy as np
+
+    complete = [b for b in chain if b[0] + 3 + b[2] <= len(buf)]
+    a = next(((i, r) for i in range(min(len(complete), 16))
+              if (r := _decode_from(buf, complete, i, window_descriptor, window_size, 0))), None)
+    if a is None:
+        raise PipelineError("could not start decoding in the window")
+    ia, (out_a, cum_a) = a
+    b = next(((i, r) for i in range(ia + gap, min(len(complete), ia + gap + 16))
+              if (r := _decode_from(buf, complete, i, window_descriptor, window_size, 1))), None)
+    if b is None:
+        raise PipelineError("could not start a second, independent decoding in the window")
+    ib, (out_b, cum_b) = b
+    shift = cum_a[ib - ia]
+    n = max(0, min(len(out_b), len(out_a) - shift))
+    agree = np.zeros(len(out_b), bool)
+    agree[:n] = np.frombuffer(out_b, np.uint8, n) == np.frombuffer(out_a, np.uint8, n, offset=shift)
+    return out_b, cum_b, ib, complete, agree
+
+
+def _tar_header(h: bytes) -> tuple[str, int, bytes] | None:
+    if len(h) < TAR_BLOCK or h[257:262] != b"ustar":
+        return None
+    try:
+        chk = int(h[148:156].split(b"\0")[0].strip() or b"0", 8)
+        size = int(h[124:136].split(b"\0")[0].strip() or b"0", 8)
+    except ValueError:
+        return None
+    if chk != sum(h[:148]) + 8 * 32 + sum(h[156:TAR_BLOCK]):
+        return None
+    prefix = h[345:500].split(b"\0")[0].decode("utf-8", "replace")
+    name = h[:100].split(b"\0")[0].decode("utf-8", "replace")
+    return (f"{prefix}/{name}" if prefix else name), size, h[156:157]
+
+
+def tar_members(data: bytes, ok=None) -> list[tuple[str, bytes, int]]:
+    """(name, bytes, offset of the header) of regular files lying completely in data.
+    With `ok` (boolean per byte), a member is kept only if all its bytes are ok."""
+    import numpy as np
+
+    bad = None if ok is None else np.concatenate([[0], np.cumsum(~ok)])
+    out = []
+    pos = data.find(b"ustar", 257)
+    while pos != -1:
+        p = pos - 257
+        h = _tar_header(data[p:p + TAR_BLOCK])
+        if h:
+            name, size, typeflag = h
+            end = p + TAR_BLOCK + size
+            if end <= len(data) and typeflag in (b"0", b"\0") and (bad is None or bad[end] == bad[p]):
+                out.append((name, data[p + TAR_BLOCK:end], p))
+        pos = data.find(b"ustar", pos + 1)
+    return out
+
+
+def read_members(arc: RemoteArchive, start: int, length: int) -> list[tuple[str, bytes, int]]:
+    """Members lying completely inside compressed bytes [start, start+length), each with
+    the compressed offset of the block holding its tar header (to locate later windows)."""
+    import bisect
+
+    buf = arc.get(start, length)
+    if start == 0:  # the real frame header: decode exactly, nothing is unseen
+        data = zstandard.ZstdDecompressor(max_window_size=max(arc.window_size, 1 << 20)).decompressobj().decompress(buf)
+        ratio = len(buf) / max(1, len(data))
+        return [(n, b, int(off * ratio)) for n, b, off in tar_members(data)]
+    data, cum, first, blocks, agree = decode_window(buf, block_chain(buf), arc.window_descriptor, arc.window_size)
+    out = []
+    for name, body, off in tar_members(data, agree):
+        j = bisect.bisect_right(cum, off) - 1
+        out.append((name, body, start + blocks[first + j][0]))
+    return out

@@ -1,24 +1,29 @@
-"""Download a stratified subset of the Ukraine forest change dataset.
+"""Download a region-spread subset of the Ukraine forest change dataset (hard cap 10 GB).
 
-The dataset (Hugging Face `Moriae/ukraine-forest-change-detection`) is published
-as three `tar.zst` archives (train 64.7 GB, val 11.5 GB, test 14.9 GB). A zstd
-stream cannot be entered in the middle, and each archive stores all `A` images
-first, then all `B` images, then all labels. So the archive is streamed from the
-start, decompressed on the fly and only the selected members are written to disk;
-everything else is discarded. Nothing but the subset is stored.
+The dataset (Hugging Face `Moriae/ukraine-forest-change-detection`) is three
+`tar.zst` archives (train 64.7 GB, val 11.5 GB, test 14.9 GB). There are no
+per-region shards: each archive stores all `A` images, then all `B` images, then
+all labels, sorted by tile id, and tile ids are ordered by region. Instead of
+reading an archive from its start, `training/zstd_seek.py` reads windows of a
+few tens of MB from the middle (HTTP range requests) and cuts complete tar
+members out of them; nothing else is downloaded and no archive is held in memory.
 
-Per split:
-- train / val: pair 2017-2020. Its "before" image is `<tile>_2017-2020_A.tif`; its
-  "after" (2020) image is `<tile>_2020-2024_A.tif`, which is the same 2020 image as
-  `<tile>_2017-2020_B.tif` (checked on val tiles, see `verify`). Both are in the
-  first half of the archive, so the stream stops early. Labels come from the loose
-  files of an earlier upload of the same dataset (`config.UKR_LOOSE_REVISION`).
-- test: pair 2017-2020 with its own A, B and label from the archive (full stream).
+Per split (pair 2017-2020 only, sizes and caps in config.UKR_*):
+- equal-width tile-id bins stand in for regions; every bin gets the same quota;
+- train / val: before = `<tile>_2017-2020_A.tif`, after = `<tile>_2020-2024_A.tif`
+  (the same 2020 image as `<tile>_2017-2020_B.tif`, checked pixel by pixel on val
+  tiles); labels are the loose files of an earlier upload (`UKR_LOOSE_REVISION`);
+- test: before = loose `<tile>_2017-2020_A.tif` (SHA-256 from the upload), after =
+  `<tile>_2017-2020_B.tif` from the archive, label loose; loose labels are compared
+  with the archive's own labels at its end;
+- windows are anchored at random tiles of a bin (fixed seed) and every usable tile
+  in a window is kept; a bin with more tiles than its quota is thinned at random;
+- every image is checked against metadata.csv (channel means of NDVI and NBR equal
+  the per-file statistics), every label against its changed-pixel count;
+- files that already exist at their final path (from an earlier run) are reused
+  after the same check.
 
-Usage (from the repository root):
-    python -m training.fetch --split val
-    python -m training.fetch --split test
-    python -m training.fetch --split train
+    python -m training.fetch --split train      # also val, test
 """
 
 from __future__ import annotations
@@ -26,60 +31,91 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
-import io
 import json
 import logging
-import queue
+import math
+import shutil
 import sys
-import tarfile
-import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
 import requests
-import zstandard
 
 from pipeline import config
 from pipeline.errors import PipelineError
 
+from .zstd_seek import RemoteArchive, read_members
+
 log = logging.getLogger("training.fetch")
 
 SPLITS = ("train", "val", "test")
+DOWNLOAD_LOG = "download_log.json"
 
 
-# --------------------------------------------------------------------------- metadata
 @dataclass(frozen=True)
 class TileRef:
-    """One 2017-2020 sample: paths are relative to the dataset root (= archive root)."""
-
-    tile: str  # e.g. UA_FOREST_CHANGE_TRAIN_00000
+    tile: str
     split: str
     before: str
     after: str
     label: str
-    label_source: str  # "archive" or "loose"
     class_label: str
     change_frac: float
+    id_bin: int
 
 
 def hf_url(path: str, revision: str = config.UKR_REVISION) -> str:
     return config.UKR_HF_URL.format(revision=revision, path=path)
 
 
-def _download_small(url: str, dest: Path, session: requests.Session) -> Path:
-    dest.parent.mkdir(parents=True, exist_ok=True)
+def tile_id(sample_id: str) -> str:
+    return sample_id.rsplit("_", 1)[0]
+
+
+def tile_num(tile: str) -> int:
+    return int(tile.rsplit("_", 1)[1])
+
+
+# --------------------------------------------------------------------------- download budget
+class BudgetExceeded(PipelineError):
+    pass
+
+
+class Budget:
+    """Network bytes of all fetch runs, persisted, with a hard cap."""
+
+    def __init__(self, root: Path, cap_gb: float = config.UKR_MAX_DOWNLOAD_GB):
+        self.path = root / DOWNLOAD_LOG
+        self.cap = cap_gb * 1e9
+        self.state = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {"bytes": 0}
+
+    @property
+    def used(self) -> int:
+        return int(self.state["bytes"])
+
+    def check(self, more: int) -> None:
+        if self.used + more > self.cap:
+            raise BudgetExceeded(f"download cap reached: {self.used / 1e9:.2f} GB used, next request "
+                                f"{more / 1e6:.0f} MB, cap {self.cap / 1e9:.0f} GB (config.UKR_MAX_DOWNLOAD_GB)")
+
+    def add(self, n: int, split: str) -> None:
+        self.state["bytes"] = self.used + int(n)
+        self.state[split] = int(self.state.get(split, 0)) + int(n)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(self.state, indent=1), encoding="utf-8")
+
+
+def _get_small(url: str, session: requests.Session, budget: Budget, split: str) -> bytes:
     for attempt in range(config.UKR_HTTP_RETRIES):
         try:
             r = session.get(url, timeout=(30, 120))
             if r.status_code == 404:
                 raise PipelineError(f"not found on Hugging Face: {url}")
             r.raise_for_status()
-            tmp = dest.with_suffix(dest.suffix + ".part")
-            tmp.write_bytes(r.content)
-            tmp.replace(dest)
-            return dest
+            budget.add(len(r.content), split)
+            return r.content
         except requests.RequestException as exc:
             wait = min(60, 2 ** attempt)
             log.warning("download failed (%s), retry in %ss: %s", exc, wait, url)
@@ -87,336 +123,375 @@ def _download_small(url: str, dest: Path, session: requests.Session) -> Path:
     raise PipelineError(f"download failed after {config.UKR_HTTP_RETRIES} attempts: {url}")
 
 
-def load_metadata(root: Path, session: requests.Session) -> list[dict]:
+def _write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".part")
+    tmp.write_bytes(data)
+    tmp.replace(path)
+
+
+# --------------------------------------------------------------------------- metadata and listings
+def load_metadata(root: Path, session: requests.Session, budget: Budget) -> list[dict]:
     path = root / "metadata.csv"
     if not path.exists():
-        _download_small(hf_url("metadata.csv"), path, session)
+        _write(path, _get_small(hf_url("metadata.csv"), session, budget, "metadata"))
     with path.open(encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
 
-def list_loose(path: str, session: requests.Session) -> set[str]:
-    """File paths under `path` in the loose-file revision (paginated tree API)."""
+def list_loose(path: str, session: requests.Session) -> dict[str, str | None]:
+    """{file path: LFS sha256 or None} under `path` in the loose-file revision."""
     url = config.UKR_HF_TREE_URL.format(revision=config.UKR_LOOSE_REVISION, path=path)
-    names: set[str] = set()
+    out: dict[str, str | None] = {}
     while url:
         r = session.get(url, timeout=(30, 120))
         r.raise_for_status()
-        names |= {x["path"] for x in r.json() if x.get("type") == "file"}
+        for x in r.json():
+            if x.get("type") == "file":
+                out[x["path"]] = (x.get("lfs") or {}).get("oid")
         url = r.links.get("next", {}).get("url")
-    return names
-
-
-def tile_id(sample_id: str) -> str:
-    return sample_id.rsplit("_", 1)[0]
-
-
-def candidates(meta: list[dict], split: str, loose_labels: set[str] | None) -> list[TileRef]:
-    """All usable 2017-2020 samples of a split (see module docstring)."""
-    by_id = {m["sample_id"]: m for m in meta}
-    p1, p2 = config.UKR_PERIOD, config.UKR_SECOND_PERIOD
-    out = []
-    for m in meta:
-        if m["split"] != split or not m["sample_id"].endswith("_" + p1):
-            continue
-        t = tile_id(m["sample_id"])
-        if split == "test":
-            out.append(TileRef(t, split, m["a_path"], m["b_path"], m["label_path"], "archive",
-                               m["class_label"], float(m["change_frac"])))
-            continue
-        second = by_id.get(f"{t}_{p2}")
-        # The 2020 image is shared only if the metadata says so (identical mean NDVI
-        # and NBR of the 2020 image); the bitwise check is in `verify`.
-        if second is None or second["NDVI_start"] != m["NDVI_end"] or second["NBR_start"] != m["NBR_end"]:
-            continue
-        if loose_labels is not None and m["label_path"] not in loose_labels:
-            continue
-        out.append(TileRef(t, split, m["a_path"], second["a_path"], m["label_path"], "loose",
-                           m["class_label"], float(m["change_frac"])))
-    return sorted(out, key=lambda r: r.tile)
-
-
-def _largest_remainder(sizes: dict, total: int) -> dict:
-    n = sum(sizes.values())
-    if total >= n:
-        return dict(sizes)
-    exact = {k: total * v / n for k, v in sizes.items()}
-    alloc = {k: int(np.floor(x)) for k, x in exact.items()}
-    left = total - sum(alloc.values())
-    for k in sorted(exact, key=lambda k: (-(exact[k] - alloc[k]), str(k)))[:left]:
-        alloc[k] += 1
-    return alloc
-
-
-def select(cands: list[TileRef], split: str, n: int, seed: int = config.RANDOM_SEED) -> list[TileRef]:
-    """Train: stratified by change class x tile-id bin (proportional allocation).
-    Val/test: simple random sample, so the natural class balance is kept."""
-    rng = np.random.default_rng(seed)
-    if split != "train":
-        if n >= len(cands):
-            return list(cands)
-        idx = rng.choice(len(cands), size=n, replace=False)
-        return sorted((cands[i] for i in idx), key=lambda r: r.tile)
-    order = {r.tile: i for i, r in enumerate(cands)}  # cands are sorted by tile id
-    bins = config.UKR_TRAIN_ID_BINS
-    strata: dict[tuple, list[TileRef]] = {}
-    for r in cands:
-        strata.setdefault((r.class_label, order[r.tile] * bins // len(cands)), []).append(r)
-    alloc = _largest_remainder({k: len(v) for k, v in strata.items()}, n)
-    chosen = []
-    for k in sorted(strata, key=str):
-        members = strata[k]
-        idx = rng.choice(len(members), size=alloc[k], replace=False)
-        chosen.extend(members[i] for i in idx)
-    return sorted(chosen, key=lambda r: r.tile)
-
-
-# --------------------------------------------------------------------------- streaming
-class PrefetchingHTTPReader(io.RawIOBase):
-    """Sequential reader over an HTTP file, fetched as parallel range requests.
-
-    Chunks are fetched by worker threads a few chunks ahead and handed out in
-    order. Every chunk is retried on its own, so a dropped connection costs one
-    chunk, not the whole stream.
-    """
-
-    def __init__(self, url: str, chunk_bytes: int, workers: int, retries: int):
-        self.url = url
-        self.chunk = chunk_bytes
-        self.retries = retries
-        self._local = threading.local()
-        r = requests.head(url, allow_redirects=True, timeout=(30, 120))
-        r.raise_for_status()
-        self.size = int(r.headers["content-length"])
-        self._final_url = r.url
-        self._lock = threading.Lock()
-        self._next_chunk = 0
-        self._results: dict[int, bytes] = {}
-        self._cond = threading.Condition()
-        self._stop = False
-        self._error: Exception | None = None
-        self._ahead = workers * 2
-        self._want = 0  # chunk index the consumer waits for
-        self._buf = memoryview(b"")
-        self.pos = 0
-        self._threads = [threading.Thread(target=self._work, daemon=True) for _ in range(workers)]
-        for t in self._threads:
-            t.start()
-
-    def readable(self) -> bool:
-        return True
-
-    def _fetch(self, k: int) -> bytes:
-        start = k * self.chunk
-        end = min(self.size, start + self.chunk) - 1
-        for attempt in range(self.retries):
-            try:
-                if not hasattr(self._local, "session"):
-                    self._local.session = requests.Session()
-                r = self._local.session.get(self._final_url, headers={"Range": f"bytes={start}-{end}"}, timeout=(30, 120))
-                if r.status_code in (401, 403, 410):  # signed CDN url expired: resolve again
-                    h = requests.head(self.url, allow_redirects=True, timeout=(30, 120))
-                    self._final_url = h.url
-                    raise requests.HTTPError(f"HTTP {r.status_code}, url refreshed")
-                r.raise_for_status()
-                if r.status_code != 206 or len(r.content) != end - start + 1:
-                    raise requests.HTTPError(f"bad range reply {r.status_code}, {len(r.content)} bytes")
-                return r.content
-            except requests.RequestException as exc:
-                wait = min(60, 2 ** attempt)
-                log.warning("chunk %d failed (%s), retry in %ss", k, exc, wait)
-                time.sleep(wait)
-        raise PipelineError(f"chunk {k} of {self.url} failed {self.retries} times")
-
-    def _work(self) -> None:
-        nchunks = -(-self.size // self.chunk)
-        while True:
-            with self._cond:
-                while not self._stop and self._next_chunk < nchunks and self._next_chunk >= self._want + self._ahead:
-                    self._cond.wait()
-                if self._stop or self._next_chunk >= nchunks:
-                    return
-                k = self._next_chunk
-                self._next_chunk += 1
-            try:
-                data = self._fetch(k)
-            except Exception as exc:  # handed to the consumer
-                with self._cond:
-                    self._error = exc
-                    self._cond.notify_all()
-                return
-            with self._cond:
-                self._results[k] = data
-                self._cond.notify_all()
-
-    def readinto(self, b) -> int:
-        if not self._buf:
-            if self.pos >= self.size:
-                return 0
-            with self._cond:
-                while self._want not in self._results:
-                    if self._error:
-                        raise self._error
-                    self._cond.wait()
-                data = self._results.pop(self._want)
-                self._want += 1
-                self._cond.notify_all()
-            self._buf = memoryview(data)
-        n = min(len(b), len(self._buf))
-        b[:n] = self._buf[:n]
-        self._buf = self._buf[n:]
-        self.pos += n
-        return n
-
-    def close(self) -> None:
-        with self._cond:
-            self._stop = True
-            self._cond.notify_all()
-        super().close()
-
-
-def stream_members(split: str, wanted: set[str], dest_root: Path, workers: int = config.UKR_STREAM_WORKERS) -> dict:
-    """Stream the split's archive and write every member in `wanted` under dest_root.
-    Stops as soon as all wanted members are written. Returns stream statistics."""
-    url = hf_url(config.UKR_ARCHIVES[split])
-    todo = {w for w in wanted if not (dest_root / w).exists()}
-    stats = {"archive": config.UKR_ARCHIVES[split], "wanted": len(wanted), "already_present": len(wanted) - len(todo)}
-    if not todo:
-        stats.update(bytes_streamed=0, complete=True)
-        return stats
-    raw = PrefetchingHTTPReader(url, config.UKR_STREAM_CHUNK_MB << 20, workers, config.UKR_HTTP_RETRIES)
-    stats["archive_bytes"] = raw.size
-    t0 = time.time()
-    last_report = 0
-    reader = zstandard.ZstdDecompressor().stream_reader(io.BufferedReader(raw, 1 << 20))
-    try:
-        with tarfile.open(fileobj=reader, mode="r|") as tf:
-            for member in tf:
-                if raw.pos - last_report > 500e6:
-                    last_report = raw.pos
-                    rate = raw.pos / max(1e-9, time.time() - t0) / 1e6
-                    log.info("%s: %.1f / %.1f GB streamed (%.1f MB/s), at %s, %d files to go",
-                             split, raw.pos / 1e9, raw.size / 1e9, rate, member.name, len(todo))
-                if member.name not in todo or not member.isfile():
-                    continue
-                data = tf.extractfile(member).read()
-                out = dest_root / member.name
-                out.parent.mkdir(parents=True, exist_ok=True)
-                tmp = out.with_suffix(out.suffix + ".part")
-                tmp.write_bytes(data)
-                tmp.replace(out)
-                todo.discard(member.name)
-                if not todo:
-                    break
-    finally:
-        raw.close()
-    stats.update(bytes_streamed=raw.pos, seconds=round(time.time() - t0), complete=not todo,
-                 missing=sorted(todo))
-    if todo:
-        raise PipelineError(f"{len(todo)} wanted files are not in {url}, e.g. {sorted(todo)[:3]}")
-    return stats
-
-
-# --------------------------------------------------------------------------- checks
-def _read(path: Path) -> np.ndarray:
-    import rasterio
-
-    with rasterio.open(path) as src:
-        return src.read()
-
-
-def verify_shared_2020(root: Path, split: str, tiles: list[str]) -> list[dict]:
-    """B(2017-2020) must equal A(2020-2024) for the same tile, pixel for pixel."""
-    out = []
-    for t in tiles:
-        b = root / split / "B" / f"{t}_{config.UKR_PERIOD}_B.tif"
-        a = root / split / "A" / f"{t}_{config.UKR_SECOND_PERIOD}_A.tif"
-        same = bool(np.array_equal(_read(b), _read(a), equal_nan=True))
-        out.append({"tile": t, "b_2017_2020_equals_a_2020_2024": same})
     return out
 
 
-def sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def archive_order(meta: list[dict], split: str) -> list[str]:
+    """Member order of the split's archive: A images, B images, labels, each sorted."""
+    rows = [m for m in meta if m["split"] == split]
+    return sorted(m["a_path"] for m in rows) + sorted(m["b_path"] for m in rows) + sorted(m["label_path"] for m in rows)
 
 
-# --------------------------------------------------------------------------- main
-def fetch_split(split: str, root: Path = config.UKR_DIR, workers: int = config.UKR_STREAM_WORKERS) -> dict:
+def id_bins(meta: list[dict], split: str, n_bins: int) -> tuple[int, int, int]:
+    ids = [tile_num(tile_id(m["sample_id"])) for m in meta if m["split"] == split]
+    return min(ids), max(ids), n_bins
+
+
+def bin_of(num: int, spec: tuple[int, int, int]) -> int:
+    lo, hi, n = spec
+    return min(n - 1, (num - lo) * n // (hi - lo + 1))
+
+
+def candidates(meta: list[dict], split: str, loose_labels: set[str], loose_a: set[str] | None = None) -> list[TileRef]:
+    """Usable 2017-2020 samples of a split (see module docstring)."""
+    by_id = {m["sample_id"]: m for m in meta}
+    spec = id_bins(meta, split, config.UKR_ID_BINS[split])
+    p1, p2 = config.UKR_PERIOD, config.UKR_SECOND_PERIOD
+    out = []
+    for m in meta:
+        if m["split"] != split or not m["sample_id"].endswith("_" + p1) or m["label_path"] not in loose_labels:
+            continue
+        t = tile_id(m["sample_id"])
+        b = bin_of(tile_num(t), spec)
+        if split == "test":
+            if loose_a is not None and m["a_path"] not in loose_a:
+                continue
+            out.append(TileRef(t, split, m["a_path"], m["b_path"], m["label_path"], m["class_label"],
+                               float(m["change_frac"]), b))
+            continue
+        second = by_id.get(f"{t}_{p2}")
+        # The 2020 image is shared only if the metadata says so (identical NDVI and NBR
+        # means of the 2020 image); the pixel-by-pixel check is in `verify_shared_2020`.
+        if second is None or second["NDVI_start"] != m["NDVI_end"] or second["NBR_start"] != m["NBR_end"]:
+            continue
+        out.append(TileRef(t, split, m["a_path"], second["a_path"], m["label_path"], m["class_label"],
+                           float(m["change_frac"]), b))
+    return sorted(out, key=lambda r: r.tile)
+
+
+# --------------------------------------------------------------------------- per-file checks
+def check_image(data: bytes, row: dict, which: str) -> None:
+    """The image must be 10 x 256 x 256 in EPSG:3857 and its NDVI / NBR channel means
+    must equal metadata.csv's NDVI_<which> / NBR_<which> (which = start for A, end for B)."""
+    from rasterio.io import MemoryFile
+
+    with MemoryFile(data) as mem, mem.open() as src:
+        if src.count != 10 or (src.height, src.width) != (256, 256) or src.crs is None or src.crs.to_epsg() != 3857:
+            raise PipelineError(f"{row['sample_id']}: unexpected raster layout {src.count}x{src.height}x{src.width}")
+        ndvi, nbr = src.read(7).astype(np.float64), src.read(8).astype(np.float64)
+    tol = config.UKR_METADATA_TOL
+    if abs(np.nanmean(ndvi) - float(row[f"NDVI_{which}"])) > tol or abs(np.nanmean(nbr) - float(row[f"NBR_{which}"])) > tol:
+        raise PipelineError(f"{row['sample_id']} ({which} image): channel means differ from metadata.csv")
+
+
+def check_label(data: bytes, row: dict) -> None:
+    from rasterio.io import MemoryFile
+
+    with MemoryFile(data) as mem, mem.open() as src:
+        n = int(np.count_nonzero(np.nan_to_num(src.read(1)) > 0))
+    if n != int(row["changed_pixels"]):
+        raise PipelineError(f"{row['sample_id']}: label has {n} changed pixels, metadata.csv says {row['changed_pixels']}")
+
+
+# --------------------------------------------------------------------------- locating members
+class Locator:
+    """Maps member index -> approximate compressed offset by interpolation between
+    observed members (calibration probes and every window read)."""
+
+    def __init__(self, arc: RemoteArchive, order: list[str], n_images: int):
+        self.arc, self.order = arc, order
+        self.index = {n: i for i, n in enumerate(order)}
+        n_labels = len(order) - n_images
+        self.points: dict[int, int] = {0: 0, n_images: arc.size - n_labels * 3000}
+
+    def estimate(self, i: int) -> int:
+        keys = sorted(self.points)
+        below = [k for k in keys if k <= i]
+        above = [k for k in keys if k >= i]
+        lo = below[-1] if below else keys[0]
+        hi = above[0] if above else keys[-1]
+        if hi == lo:
+            return self.points[lo]
+        return int(self.points[lo] + (self.points[hi] - self.points[lo]) * (i - lo) / (hi - lo))
+
+    def observe(self, members) -> list[int]:
+        idx = []
+        for name, _, off in members:
+            if name in self.index:
+                self.points[self.index[name]] = off
+                idx.append(self.index[name])
+        return idx
+
+    def read(self, i: int, nbytes: int, budget: Budget, split: str, attempts: int = 6):
+        """Members of a window that should contain member i (each miss refines the map)."""
+        lead = 4 * self.arc.window_size + (1 << 20)
+        members = []
+        for _ in range(attempts):
+            start = max(0, min(self.estimate(i) - lead, self.arc.size - nbytes))
+            budget.check(nbytes)
+            before = self.arc.bytes_downloaded
+            try:
+                members = read_members(self.arc, start, nbytes)
+            finally:
+                budget.add(self.arc.bytes_downloaded - before, split)
+            got = self.observe(members)
+            if got and min(got) <= i <= max(got):
+                break
+        return members
+
+
+def calibrate(loc: Locator, first: int, last: int, budget: Budget, split: str) -> None:
+    n = config.UKR_CALIBRATION_PROBES
+    for k in range(n):
+        i = first + (last - first) * k // max(1, n - 1)
+        loc.read(i, config.UKR_PROBE_MB << 20, budget, split, attempts=1)  # any members found refine the map
+
+
+# --------------------------------------------------------------------------- main logic
+def fetch_split(split: str, root: Path = config.UKR_DIR, seed: int = config.RANDOM_SEED) -> dict:
     session = requests.Session()
-    meta = load_metadata(root, session)
-    loose = None
-    if split in ("train", "val"):
-        loose = list_loose(f"{split}/label", session)
-    cands = candidates(meta, split, loose)
-    chosen = select(cands, split, config.UKR_MAX_TILES[split])
-    est_gb = len(chosen) * 2 * 2.5e6 / 1e9
-    if est_gb > config.UKR_MAX_STORED_GB:
-        raise PipelineError(f"subset would store about {est_gb:.1f} GB > {config.UKR_MAX_STORED_GB} GB")
-    log.info("%s: %d candidate tiles, %d selected (about %.1f GB to store)", split, len(cands), len(chosen), est_gb)
+    budget = Budget(root)
+    meta = load_metadata(root, session, budget)
+    meta_by_path = {}
+    for m in meta:
+        meta_by_path[m["a_path"]] = (m, "start")
+        meta_by_path[m["b_path"]] = (m, "end")
+    rows_by_label = {m["label_path"]: m for m in meta}
+    loose_labels = list_loose(f"{split}/label", session)
+    loose_a = list_loose(f"{split}/A", session) if split == "test" else None
+    cands = candidates(meta, split, set(loose_labels), set(loose_a) if loose_a is not None else None)
+    by_tile = {r.tile: r for r in cands}
+    rng = np.random.default_rng(seed)
+    n_target = config.UKR_MAX_TILES[split]
+    bins = sorted({r.id_bin for r in cands})
+    quota = math.ceil(n_target / max(1, len(bins)))
+    from_archive = ("before", "after") if split != "test" else ("after",)
 
-    wanted = {r.before for r in chosen} | {r.after for r in chosen}
-    verify_tiles: list[str] = []
-    if split == "test":
-        wanted |= {r.label for r in chosen}
-    if split == "val":
-        all_ids = sorted({r.tile for r in cands})
-        verify_tiles = all_ids[: config.UKR_VERIFY_B_TILES]
-        wanted |= {f"{split}/B/{t}_{config.UKR_PERIOD}_B.tif" for t in verify_tiles}
-        wanted |= {f"{split}/A/{t}_{config.UKR_SECOND_PERIOD}_A.tif" for t in verify_tiles}
-    stats = stream_members(split, wanted, root, workers)
+    staging = root / "_staging" / split
+    usable: dict[str, dict[str, Path]] = {}  # tile -> {"before"/"after": path of the archive file}
 
+    # 1. files already on disk from an earlier run
+    for r in cands:
+        paths = {k: root / getattr(r, k) for k in from_archive}
+        if all(p.exists() for p in paths.values()):
+            try:
+                for k, p in paths.items():
+                    check_image(p.read_bytes(), *meta_by_path[getattr(r, k)])
+                usable[r.tile] = paths
+            except PipelineError as exc:
+                log.warning("existing file rejected: %s", exc)
+    log.info("%s: %d candidate tiles in %d id bins (quota %d per bin), %d already on disk and valid", split,
+             len(cands), len(bins), quota, len(usable))
+
+    # 2. windows from the archive, bin by bin
+    order = archive_order(meta, split)
+    n_images = sum(1 for n in order if "/label/" not in n)
+    arc = RemoteArchive(hf_url(config.UKR_ARCHIVES[split]), retries=config.UKR_HTTP_RETRIES).open()
+    loc = Locator(arc, order, n_images)
+    part = [loc.index[getattr(r, from_archive[0])] for r in cands]
+    calibrate(loc, min(part), max(part), budget, split)
+    windows = []
+    capped = False
+    for b in bins:
+        if capped:
+            break
+        in_bin = [r for r in cands if r.id_bin == b]
+        tries = 0
+        while sum(1 for t in usable if by_tile[t].id_bin == b) < quota and tries < config.UKR_MAX_WINDOWS_PER_BIN:
+            todo = [r for r in in_bin if r.tile not in usable]
+            if not todo:
+                break
+            anchor = todo[int(rng.integers(len(todo)))]
+            tries += 1
+            try:
+                members = loc.read(loc.index[getattr(anchor, from_archive[0])], config.UKR_WINDOW_MB << 20, budget,
+                                   split, attempts=2)
+            except BudgetExceeded as exc:
+                log.warning("%s; keeping the tiles found so far", exc)
+                capped = True
+                break
+            got = {name: data for name, data, _ in members}
+            windows.append({"bin": b, "anchor": anchor.tile, "members": len(members),
+                            "first": members[0][0] if members else None, "last": members[-1][0] if members else None})
+            for r in in_bin:
+                if r.tile in usable or not all(getattr(r, k) in got for k in from_archive):
+                    continue
+                try:
+                    paths = {}
+                    for k in from_archive:
+                        check_image(got[getattr(r, k)], *meta_by_path[getattr(r, k)])
+                        paths[k] = staging / getattr(r, k)
+                        _write(paths[k], got[getattr(r, k)])
+                    usable[r.tile] = paths
+                except PipelineError as exc:
+                    log.warning("window member rejected: %s", exc)
+        log.info("%s bin %d: %d usable tiles after %d windows (%.2f GB downloaded in all runs)", split, b,
+                 sum(1 for t in usable if by_tile[t].id_bin == b), tries, budget.used / 1e9)
+
+    # 3. equal quota per bin, then the overall cap
+    chosen: list[TileRef] = []
+    for b in bins:
+        tiles = sorted(t for t in usable if by_tile[t].id_bin == b)
+        if len(tiles) > quota:
+            tiles = sorted(rng.choice(tiles, size=quota, replace=False).tolist())
+        chosen += [by_tile[t] for t in tiles]
+    if len(chosen) > n_target:
+        keep = set(rng.choice(len(chosen), size=n_target, replace=False).tolist())
+        chosen = [r for i, r in enumerate(chosen) if i in keep]
+    chosen.sort(key=lambda r: r.tile)
+
+    # 4. move chosen archive files into place, fetch loose files, check labels
     for r in chosen:
-        if r.label_source == "loose" and not (root / r.label).exists():
-            _download_small(hf_url(r.label, config.UKR_LOOSE_REVISION), root / r.label, session)
+        for k in from_archive:
+            src, dst = usable[r.tile][k], root / getattr(r, k)
+            if src != dst:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                src.replace(dst)
+        if split == "test":
+            have = (root / r.before).exists()
+            data = (root / r.before).read_bytes() if have else _get_small(
+                hf_url(r.before, config.UKR_LOOSE_REVISION), session, budget, split)
+            expected = (loose_a or {}).get(r.before)
+            if not expected or hashlib.sha256(data).hexdigest() != expected:
+                raise PipelineError(f"{r.before}: SHA-256 differs from the upload's LFS id")
+            check_image(data, *meta_by_path[r.before])
+            if not have:
+                _write(root / r.before, data)
+        lab = root / r.label
+        data = lab.read_bytes() if lab.exists() else _get_small(
+            hf_url(r.label, config.UKR_LOOSE_REVISION), session, budget, split)
+        check_label(data, rows_by_label[r.label])
+        if not lab.exists():
+            _write(lab, data)
+    if staging.exists():
+        shutil.rmtree(staging)  # unchosen tiles of this run (temporary files of this tool only)
 
-    checks: dict = {}
-    if verify_tiles:
-        checks["shared_2020_image"] = verify_shared_2020(root, split, verify_tiles)
-        if not all(c["b_2017_2020_equals_a_2020_2024"] for c in checks["shared_2020_image"]):
-            raise PipelineError("B(2017-2020) differs from A(2020-2024): the 2020 image is not shared")
+    checks: dict = {"metadata_means_and_label_counts": "every stored file passed"}
+    if split == "val":
+        checks["shared_2020_image"] = verify_shared_2020(loc, chosen, root, budget, split)
     if split == "test":
-        # The loose labels of the earlier upload must equal the released ones,
-        # otherwise the loose train/val labels could not be trusted.
-        cmp = []
-        for r in chosen[:20]:
-            loose_path = root / "_loose_check" / r.label
-            _download_small(hf_url(r.label, config.UKR_LOOSE_REVISION), loose_path, session)
-            cmp.append({"tile": r.tile, "equal": bool(np.array_equal(_read(loose_path), _read(root / r.label)))})
-        checks["loose_labels_equal_archive"] = cmp
-        if not all(c["equal"] for c in cmp):
-            raise PipelineError("loose labels differ from the archive labels")
+        checks["loose_labels_equal_archive"] = verify_loose_labels(arc, session, budget, split)
 
+    stored = sum((root / getattr(r, k)).stat().st_size for r in chosen for k in ("before", "after", "label"))
+    if stored > config.UKR_MAX_STORED_GB * 1e9:
+        raise PipelineError(f"subset stores {stored / 1e9:.1f} GB > {config.UKR_MAX_STORED_GB} GB")
     manifest = {
         "dataset": config.UKR_REPO,
         "revision": config.UKR_REVISION,
-        "loose_label_revision": config.UKR_LOOSE_REVISION if split != "test" else None,
+        "loose_revision": config.UKR_LOOSE_REVISION,
         "split": split,
         "pair": config.UKR_PERIOD,
-        "selection": "stratified: change class x tile-id bin" if split == "train" else "simple random",
-        "seed": config.RANDOM_SEED,
+        "selection": (f"{len(bins)} equal-width tile-id bins (ids are ordered by region), quota {quota} tiles per "
+                      f"bin; {config.UKR_WINDOW_MB} MB windows read from the middle of the archive, anchored at "
+                      "random tiles of the bin; all usable tiles of a window kept, bins thinned at random to the "
+                      "quota"),
+        "seed": seed,
         "n_candidates": len(cands),
         "n_selected": len(chosen),
-        "stream": stats,
+        "tiles_per_bin": {str(b): sum(1 for r in chosen if r.id_bin == b) for b in bins},
+        "id_bins": dict(zip(("lo", "hi", "n"), id_bins(meta, split, config.UKR_ID_BINS[split]))),
+        "windows": windows,
+        "stopped_by_download_cap": capped,
+        "download_bytes_this_split": budget.state.get(split, 0),
+        "download_bytes_all_runs": budget.used,
+        "stored_bytes": stored,
         "checks": checks,
-        "tiles": [dict(asdict(r), sha256={k: sha256(root / getattr(r, k)) for k in ("before", "after", "label")})
-                  for r in chosen],
+        "tiles": [dict(asdict(r), sha256={k: hashlib.sha256((root / getattr(r, k)).read_bytes()).hexdigest()
+                                          for k in ("before", "after", "label")}) for r in chosen],
     }
-    out = root / f"manifest_{split}.json"
-    out.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
-    log.info("%s: done, manifest %s", split, out)
+    (root / f"manifest_{split}.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    log.info("%s: %d tiles (%s per bin), %.2f GB stored, %.2f GB downloaded in all runs", split, len(chosen),
+             manifest["tiles_per_bin"], stored / 1e9, budget.used / 1e9)
     return manifest
+
+
+def verify_shared_2020(loc: Locator, chosen: list[TileRef], root: Path, budget: Budget, split: str) -> list[dict]:
+    """Read the B images of a few chosen tiles and compare them with their A(2020-2024)."""
+    from rasterio.io import MemoryFile
+
+    out = []
+    for r in chosen[: config.UKR_VERIFY_B_TILES]:
+        b_name = f"{split}/B/{r.tile}_{config.UKR_PERIOD}_B.tif"
+        members = {n: d for n, d, _ in loc.read(loc.index[b_name], 8 << 20, budget, split)}
+        if b_name not in members:
+            out.append({"tile": r.tile, "b_2017_2020_equals_a_2020_2024": None})
+            continue
+        with MemoryFile(members[b_name]) as m1, m1.open() as s1:
+            b = s1.read()
+        with MemoryFile((root / r.after).read_bytes()) as m2, m2.open() as s2:
+            a = s2.read()
+        same = bool(np.array_equal(a, b, equal_nan=True))
+        out.append({"tile": r.tile, "b_2017_2020_equals_a_2020_2024": same})
+        if not same:
+            raise PipelineError(f"{r.tile}: B(2017-2020) differs from A(2020-2024); the 2020 image is not shared")
+    if not any(c["b_2017_2020_equals_a_2020_2024"] for c in out):
+        raise PipelineError("the shared 2020 image could not be checked on any val tile")
+    return out
+
+
+def verify_loose_labels(arc: RemoteArchive, session: requests.Session, budget: Budget, split: str) -> list[dict]:
+    """Labels at the end of the archive vs the loose labels of the earlier upload."""
+    from rasterio.io import MemoryFile
+
+    nbytes = min(16 << 20, arc.size)
+    budget.check(nbytes)
+    before = arc.bytes_downloaded
+    try:
+        members = read_members(arc, arc.size - nbytes, nbytes)
+    finally:
+        budget.add(arc.bytes_downloaded - before, split)
+    labels = [(n, d) for n, d, _ in members if "/label/" in n][-10:]
+    out = []
+    for name, data in labels:
+        loose = _get_small(hf_url(name, config.UKR_LOOSE_REVISION), session, budget, split)
+        with MemoryFile(data) as m1, m1.open() as s1, MemoryFile(loose) as m2, m2.open() as s2:
+            equal = bool(np.array_equal(s1.read(), s2.read(), equal_nan=True))
+        out.append({"label": name, "equal": equal})
+        if not equal:
+            raise PipelineError(f"{name}: loose label differs from the archive label")
+    if not out:
+        raise PipelineError("no labels found at the end of the archive")
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--split", choices=SPLITS, required=True)
-    p.add_argument("--workers", type=int, default=config.UKR_STREAM_WORKERS, help="parallel HTTP range requests")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
+    for noisy in ("urllib3", "rasterio"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     try:
-        fetch_split(args.split, workers=args.workers)
+        fetch_split(args.split)
     except PipelineError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
