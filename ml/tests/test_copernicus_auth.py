@@ -90,3 +90,18 @@ def test_cli_interactivity_default_follows_stdin(monkeypatch, tty, extra, expect
 def test_cli_interactivity_flags_are_exclusive():
     with pytest.raises(SystemExit):
         run.parse_args(ARGS + ["--interactive", "--non-interactive"])
+
+
+@pytest.mark.parametrize("stdin", ["devnull", "pipe"])
+def test_stdin_not_a_terminal_in_subprocess(stdin):
+    """Windows reports isatty() True for NUL; the check must still say "not a terminal"."""
+    import subprocess
+    import sys
+
+    code = "from pipeline.run import _stdin_is_tty, parse_args; " \
+           "print(_stdin_is_tty(), parse_args(['--aoi','x','--before','2023-06-01/2023-08-31'," \
+           "'--after','2024-06-01/2024-08-31']).non_interactive)"
+    handle = subprocess.DEVNULL if stdin == "devnull" else subprocess.PIPE
+    out = subprocess.run([sys.executable, "-c", code], stdin=handle, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.split() == ["False", "True"]

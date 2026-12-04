@@ -104,10 +104,30 @@ _RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 
 
 def _stdin_is_tty() -> bool:
+    """True only for an interactive terminal on stdin.
+
+    On Windows isatty() is also True for NUL (any character device), so there the
+    stdin handle must also have a console mode (GetConsoleMode succeeds only for a
+    real console).
+    """
     try:
-        return sys.stdin is not None and sys.stdin.isatty()
-    except (AttributeError, ValueError):  # closed or replaced stdin
+        if sys.stdin is None or not sys.stdin.isatty():
+            return False
+        if os.name == "nt":
+            return _windows_console(sys.stdin.fileno())
+        return True
+    except (AttributeError, ValueError, OSError):  # closed, replaced or detached stdin
         return False
+
+
+def _windows_console(fd: int) -> bool:
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    handle = msvcrt.get_osfhandle(fd)
+    mode = wintypes.DWORD()
+    return bool(ctypes.windll.kernel32.GetConsoleMode(wintypes.HANDLE(handle), ctypes.byref(mode)))
 
 
 def _slug(text: str) -> str:
