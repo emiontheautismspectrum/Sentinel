@@ -2,7 +2,7 @@
 
 Contract (shared by `copernicus` and `local_files`):
 - one entry per acquisition date inside the period, sorted by date;
-- spectral bands B02, B03, B04, B08, B11, B12 as uint16 digital numbers (DN) on the
+- spectral bands B02, B03, B04, B08, B11, B12 as int16 digital numbers (DN) on the
   10 m pipeline grid, where reflectance = (DN + S2_DN_OFFSET) * S2_DN_SCALE and DN 0
   means no data;
 - the SCL band as uint8 on the same grid (nearest-neighbour resampled).
@@ -24,7 +24,7 @@ class SceneStack:
     period: Period
     grid: Grid
     dates: list[date]
-    bands: dict[str, np.ndarray]  # band -> (T, H, W) uint16 DN
+    bands: dict[str, np.ndarray]  # band -> (T, H, W) int16 DN (CDSE delivers int16)
     scl: np.ndarray  # (T, H, W) uint8
 
     def __post_init__(self) -> None:

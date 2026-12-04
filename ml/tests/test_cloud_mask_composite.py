@@ -22,7 +22,7 @@ def test_scl_classes():
 def _stack(grid, period, dn_values, scl_values):
     """dn_values/scl_values: per-date scalars broadcast over the grid."""
     t = len(dn_values)
-    bands = {b: np.empty((t, *grid.shape), np.uint16) for b in config.S2_SPECTRAL_BANDS}
+    bands = {b: np.empty((t, *grid.shape), np.int16) for b in config.S2_SPECTRAL_BANDS}
     for b in bands:
         for k, v in enumerate(dn_values):
             bands[b][k] = v

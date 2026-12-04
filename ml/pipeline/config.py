@@ -32,8 +32,10 @@ S2_ALL_BANDS = S2_SPECTRAL_BANDS + (S2_SCL_BAND,)
 # Scene-level pre-filter on the eo:cloud_cover property (percent). Pixel-level
 # masking with SCL happens afterwards; this only skips scenes that are mostly cloud.
 S2_MAX_SCENE_CLOUD_COVER = 80
-# Reflectance = (DN + offset) * scale. See README "Reflectance scaling" for how
-# the offset was verified on CDSE openEO.
+# Reflectance = (DN + offset) * scale. The CDSE openEO SENTINEL2_L2A collection
+# metadata (summaries -> raster:bands) states scale 0.0001 and offset 0 for every
+# spectral band, i.e. the backend already removes the processing-baseline >= 04.00
+# BOA_ADD_OFFSET. Files for --source local must follow the same convention.
 S2_DN_SCALE = 1.0 / 10000.0
 S2_DN_OFFSET = 0.0
 S2_DN_NODATA = 0  # "DN=0 remains the NO_DATA value" (SentiWiki, S2 products, L2A)

@@ -62,7 +62,7 @@ def read_scene(path: Path, grid: Grid) -> tuple[dict[str, np.ndarray], np.ndarra
         idx = _band_indexes(src, path)
         out = {}
         for band, i in idx.items():
-            dtype = np.uint8 if band == config.S2_SCL_BAND else np.uint16
+            dtype = np.uint8 if band == config.S2_SCL_BAND else np.int16
             dst = np.zeros(grid.shape, dtype=dtype)
             reproject(
                 source=rasterio.band(src, i),
@@ -85,7 +85,7 @@ def stack_from_files(files: list[tuple[date, Path]], aoi: AOI, period: Period) -
         raise PipelineError(f"Period {period.label}: no Sentinel-2 scenes found.")
     grid = aoi.grid
     t = len(files)
-    bands = {b: np.zeros((t, *grid.shape), dtype=np.uint16) for b in config.S2_SPECTRAL_BANDS}
+    bands = {b: np.zeros((t, *grid.shape), dtype=np.int16) for b in config.S2_SPECTRAL_BANDS}
     scl = np.zeros((t, *grid.shape), dtype=np.uint8)
     for k, (_, path) in enumerate(files):
         scene, scl[k] = read_scene(path, grid)
