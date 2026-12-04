@@ -45,16 +45,40 @@ def staged_output(target: Path, overwrite: bool):
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
-    backup = None
-    if target.exists():
-        backup = target.parent / f".{target.name}.old-{os.getpid()}"
-        os.replace(target, backup)
+    _publish(tmp, target)
+
+
+def _publish(tmp: Path, target: Path) -> None:
+    """Move the finished staging folder to `target` (keeping the old one until then).
+
+    On Windows a rename fails with PermissionError while another program (Explorer,
+    an editor, antivirus) holds a file in the folder. Then the new results stay in
+    the staging folder and the error says where they are.
+    """
+    backup = target.parent / f".{target.name}.old-{os.getpid()}" if target.exists() else None
+    try:
+        if backup is not None:
+            os.replace(target, backup)
+    except OSError as exc:
+        raise PipelineError(
+            f"Could not replace {target} ({exc.__class__.__name__}: {exc.strerror or exc}); previous results are "
+            f"unchanged, the new results are in {tmp}. Close programs using the folder and rerun, or move it by hand."
+        ) from None
     try:
         os.replace(tmp, target)
-    except OSError:
+    except OSError as exc:
+        restored = False
         if backup is not None:
-            os.replace(backup, target)
-        raise
+            try:
+                os.replace(backup, target)
+                restored = True
+            except OSError:
+                pass
+        old = "previous results are unchanged" if restored or backup is None else f"previous results are in {backup}"
+        raise PipelineError(
+            f"Could not publish results to {target} ({exc.__class__.__name__}: {exc.strerror or exc}); {old}, "
+            f"the new results are in {tmp}. Close programs using the folder and rerun, or move it by hand."
+        ) from None
     if backup is not None:
         shutil.rmtree(backup, ignore_errors=True)
 

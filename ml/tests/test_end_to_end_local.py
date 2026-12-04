@@ -146,3 +146,29 @@ def test_old_before_period_needs_allow_old_mask_for_evaluation(scenario, caplog)
 
     assert sc.cli(b, a, "--run-id", "no_eval") == 0  # without --evaluate: warning only
     assert any("WorldCover 2021" in w for w in json.loads((sc.results / "no_eval" / "result.json").read_text())["warnings"])
+
+
+def test_publish_permission_error_keeps_new_results_in_partial(scenario, monkeypatch, caplog):
+    import os
+
+    sc = scenario()
+    assert sc.cli(SUMMER_23, SUMMER_24, "--run-id", "locked") == 0
+    previous = (sc.results / "locked" / "result.json").read_text()
+    real_replace = os.replace
+
+    def locked_replace(src, dst):
+        name = os.path.basename(str(src))
+        if name.startswith(".") and ".partial-" in name:  # publishing the staging folder fails (locked on Windows)
+            raise PermissionError(13, "Access is denied", str(src))
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", locked_replace)
+    assert sc.cli(SUMMER_23, SUMMER_24, "--run-id", "locked", "--overwrite", "--threshold", "-0.3") == 2
+    errors = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1 and errors[0].exc_info is None
+    msg = errors[0].getMessage()
+    assert "PermissionError" in msg and ".partial-" in msg and "previous results are unchanged" in msg
+    (partial,) = [p for p in sc.results.iterdir() if ".partial-" in p.name]
+    assert str(partial) in msg
+    assert json.loads((partial / "result.json").read_text())["model"]["params"]["dndvi_threshold"] == -0.3
+    assert (sc.results / "locked" / "result.json").read_text() == previous

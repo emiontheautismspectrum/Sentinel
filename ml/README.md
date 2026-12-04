@@ -89,6 +89,16 @@ Tests (no network): `pytest ml`
 | `indices_{before,after}.tif` | NDVI, NBR, NDMI |
 | `forest_before.tif`, `dndvi.tif`, `loss_mask.tif`, `hansen_loss.tif` | intermediate rasters in the UTM grid |
 
+A run writes into a staging folder `data/results/.<run_id>.partial-<pid>` and
+renames it to `data/results/<run_id>` only when everything succeeded; with
+`--overwrite` the old folder is first renamed to `.<run_id>.old-<pid>` and deleted
+after the switch. A failed run removes its staging folder. If the final rename is
+refused (on Windows: a file of the folder is open in Explorer, an editor or an
+antivirus scan), the run stops with one error line that names the folder holding
+the new results; the previous results stay as they were. Such leftover
+`.partial-*` / `.old-*` folders are never read by `pipeline.report`; move or
+delete them by hand.
+
 Downloads are cached in `data/cache/` (Sentinel-2 per AOI + period + bands, and
 reference rasters per grid), so reruns do not download again.
 
