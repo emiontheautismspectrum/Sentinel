@@ -65,7 +65,8 @@ python -m pipeline.run `
 Useful flags: `--threshold -0.25` (dNDVI threshold), `--min-area-ha 1.0`,
 `--run-id my_run` (letters, digits, `_`, `-`; an existing folder is refused
 unless `--overwrite`), `--source local --inputs-dir data/inputs` with
-`--local-offset {auto,0,-1000}` (see "Local input format"),
+`--local-offset {auto,0,-1000}` and the per-period `--local-offset-before` /
+`--local-offset-after` (see "Local input format"),
 `--allow-old-mask` (with `--evaluate`: evaluate a "before" period that starts
 before 2021, the WorldCover year; otherwise refused), `--allow-outside-region`
 (accept an AOI centroid outside lat 30..50 / lon 50..90, otherwise refused as
@@ -214,8 +215,21 @@ with nearest neighbour.
     with a warning. It never takes the offset of the other files. A file without
     a tag and without clear water stops the run with a hint to use
     `--local-offset`.
-  - Files of one period that disagree are refused, and so are before/after periods
-    that disagree.
+  - Files of one period that disagree are refused.
+- **Before and after with different offsets** (periods on both sides of processing
+  baseline 04.00, e.g. raw ESA summer 2021 vs summer 2022). This is accepted only
+  when the offset of each period is confirmed on its own, and each period is then
+  harmonized with its own offset. A period counts as confirmed when every file has
+  metadata and the values agree with it: at most 0.1 % of clear visible values below
+  DN 1000 for -1000, at least 1 % for 0, or clear water agreeing. An explicit
+  offset for that period also counts. A file decided by clear water alone (no
+  metadata) does not confirm its period. Otherwise the pair is refused, and the
+  error names the unconfirmed period. `metrics.json` records per period
+  `input_boa_offset`, `input_offset_confirmed` and `input_offset_basis`.
+- **Per-period flags.** `--local-offset-before` and `--local-offset-after` take the
+  same values as `--local-offset` and override it for their period only, e.g.
+  `--local-offset-before 0 --local-offset-after -1000` for raw ESA products from
+  before and after baseline 04.00.
 - **Dropped files (every mode).** Fully cloudy files, and float files with too few
   clear values (under 100) to verify, are dropped with a warning in `result.json`.
   If no file of a period is left, the period is refused.
@@ -232,12 +246,11 @@ with nearest neighbour.
   or carries the offset (ESA convention); with a declared nodata such as -32768
   (CDSE output), 0 is a value.
 - **Known limits.**
-  - A correctly tagged pair whose periods straddle baseline 04.00 (e.g. summer 2021
-    raw ESA vs summer 2022 raw ESA) is refused, because before and after
-    disagree. One explicit `--local-offset` cannot describe it either; harmonize
-    one period first (subtract 1000 from the 04.00+ files, or use CDSE output).
   - Auto mode needs a tag or clear water in each file, so dry scenes without water
-    need `--local-offset`.
+    need `--local-offset` (or the per-period flags).
+  - A pair whose periods have different offsets but are not both confirmed (e.g.
+    untagged files decided by clear water only) is refused. Pass the per-period
+    flags if you know the products.
 
 ## Deviations from the brief
 
