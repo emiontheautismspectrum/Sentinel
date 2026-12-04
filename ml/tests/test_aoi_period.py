@@ -186,9 +186,32 @@ def test_malformed_aoi_through_cli_is_one_log_line(tmp_path, caplog):
     assert len(errors) == 1 and errors[0].exc_info is None
 
 
-def test_swapped_coordinates_warn(tmp_path):
+def test_swapped_coordinates_are_refused_unless_allowed(tmp_path):
     # Tashkent-area square with lon/lat swapped: lon 41.6, lat 69.9
-    swapped = load_aoi(_write(tmp_path, _square(41.6, 69.9, 0.02), name="swapped.geojson"))
-    assert len(swapped.warnings) == 1 and "swapped" in swapped.warnings[0]
+    path = _write(tmp_path, _square(41.6, 69.9, 0.02), name="swapped.geojson")
+    with pytest.raises(PipelineError, match="swapped coordinates.*--allow-outside-region"):
+        load_aoi(path)
+    allowed = load_aoi(path, allow_outside_region=True)
+    assert len(allowed.warnings) == 1 and "swapped" in allowed.warnings[0]
     normal = load_aoi(_write(tmp_path, _square(69.9, 41.6, 0.02), name="ok.geojson"))
     assert normal.warnings == ()
+
+
+def test_cli_outside_region_flag(tmp_path, caplog):
+    from pipeline import run
+
+    path = _write(tmp_path, _square(41.6, 69.9, 0.02), name="swapped.geojson")
+    code = run.main(["--aoi", str(path), "--before", "2023-06-01/2023-08-31", "--after", "2024-06-01/2024-08-31",
+                     "--source", "local", "--inputs-dir", str(tmp_path / "none")])
+    assert code == 2 and "--allow-outside-region" in caplog.text
+    caplog.clear()
+    code = run.main(["--aoi", str(path), "--before", "2023-06-01/2023-08-31", "--after", "2024-06-01/2024-08-31",
+                     "--source", "local", "--inputs-dir", str(tmp_path / "none"), "--allow-outside-region"])
+    assert code == 2 and "Local inputs folder not found" in caplog.text  # got past the AOI check
+
+
+def test_aoi_file_with_utf8_bom(tmp_path):
+    p = tmp_path / "bom.geojson"
+    p.write_bytes("﻿".encode("utf-8") + json.dumps({"type": "Feature", "properties": {"name": "bom"},
+                                                 "geometry": _square(69.9, 41.6, 0.02)}).encode())
+    assert load_aoi(p).name == "bom"

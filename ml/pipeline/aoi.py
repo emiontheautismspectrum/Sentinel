@@ -107,13 +107,15 @@ def make_grid(geom_utm: Polygon, epsg: int, pixel: float = config.PIXEL_SIZE_M) 
     return Grid(epsg=epsg, transform=Affine(pixel, 0.0, left, 0.0, -pixel, top), width=width, height=height)
 
 
-def load_aoi(path: str | Path, max_area_km2: float = config.AOI_MAX_AREA_KM2) -> AOI:
+def load_aoi(
+    path: str | Path, max_area_km2: float = config.AOI_MAX_AREA_KM2, allow_outside_region: bool = False
+) -> AOI:
     """Read a GeoJSON file with exactly one Polygon in EPSG:4326 and validate it."""
     path = Path(path)
     if not path.is_file():
         raise PipelineError(f"AOI file not found: {path}")
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))  # tolerate a UTF-8 BOM (Windows editors)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise PipelineError(f"AOI file is not valid JSON: {path} ({exc})") from None
 
@@ -142,11 +144,14 @@ def load_aoi(path: str | Path, max_area_km2: float = config.AOI_MAX_AREA_KM2) ->
     warnings: list[str] = []
     (lat_lo, lat_hi), (lon_lo, lon_hi) = config.AOI_EXPECTED_LAT, config.AOI_EXPECTED_LON
     if not (lat_lo <= centroid.y <= lat_hi and lon_lo <= centroid.x <= lon_hi):
-        warnings.append(
+        msg = (
             f"AOI centroid (lon {centroid.x:.4f}, lat {centroid.y:.4f}) is outside the expected region "
             f"(lat {lat_lo:g}..{lat_hi:g}, lon {lon_lo:g}..{lon_hi:g}); check for swapped coordinates "
             "(GeoJSON order is longitude, latitude)."
         )
+        if not allow_outside_region:
+            raise PipelineError(msg + " Pass --allow-outside-region if the AOI really is there.")
+        warnings.append(msg)
     epsg = utm_epsg(centroid.x, centroid.y)
     to_utm = Transformer.from_crs("EPSG:4326", f"EPSG:{epsg}", always_xy=True).transform
     geom_utm = shapely.transform(geom, to_utm, interleaved=False)

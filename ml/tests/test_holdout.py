@@ -12,7 +12,7 @@ ROW = re.compile(r"^\| `([^`]+\.geojson)` \| [^|]+ \| `([0-9a-f]{16})` \|$")
 
 
 def _geometry_hash(path):
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
     feature = data["features"][0] if data["type"] == "FeatureCollection" else data
     geometry = feature["geometry"] if feature.get("type") == "Feature" else feature
     return hashlib.sha256(json.dumps(round_coords(geometry, 7), sort_keys=True).encode()).hexdigest()[:16]

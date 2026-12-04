@@ -94,7 +94,7 @@ def collect_metrics(results_dir: Path = config.RESULTS_DIR) -> list[Path]:
 
 
 def _aoi_properties(path: Path) -> dict:
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
     if data.get("type") == "FeatureCollection":
         data = (data.get("features") or [{}])[0]
     return (data.get("properties") or {}) if data.get("type") == "Feature" else {}

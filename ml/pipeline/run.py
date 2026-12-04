@@ -102,6 +102,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--allow-old-mask", action="store_true",
         help=f"with --evaluate: accept a 'before' period that starts before the forest mask year ({config.WORLDCOVER_YEAR})",
     )
+    p.add_argument(
+        "--allow-outside-region", action="store_true",
+        help="accept an AOI centroid outside lat 30..50 / lon 50..90 (otherwise refused as likely swapped coordinates)",
+    )
     p.add_argument("--update-docs", action="store_true", help="with --evaluate: refresh the table in docs/validation.md")
     p.add_argument("--threshold", type=float, default=config.DNDVI_THRESHOLD, help="dNDVI loss threshold")
     p.add_argument("--min-area-ha", type=float, default=config.MIN_PATCH_HA, help="drop patches smaller than this")
@@ -185,7 +189,7 @@ def run(args: argparse.Namespace) -> Path:
         warnings.append(msg)
 
     with step("load AOI"):
-        aoi = load_aoi(args.aoi)
+        aoi = load_aoi(args.aoi, allow_outside_region=args.allow_outside_region)
         aoi_mask = aoi.mask()
     log.info(
         "AOI %s: %.2f km2, EPSG:%d, grid %dx%d px", aoi.name, aoi.area_km2, aoi.epsg, aoi.grid.width, aoi.grid.height
