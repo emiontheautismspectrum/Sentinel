@@ -5,8 +5,9 @@
       "type": "Feature",
       "properties": {
         "name": "uz_demo_namangan",
-        "kind": "demo",
-        "note": "Demo AOI, ~3.4 x 3.4 km on the Syr Darya floodplain, Mingbulak District, Namangan Region, Uzbekistan. Hansen GFC v1.13 maps ~8.6 ha of tree cover loss here in 2024; a clearing is clearly visible in summer 2023 vs summer 2024 imagery."
+        "role": "demo",
+        "description": "Tree cover loss on the Syr Darya floodplain, Mingbulak District, Namangan Region; likely a plantation or orchard on the floodplain, not natural forest (Hansen treecover2000 is 0 here). Hansen maps the loss in 2024, and the clearing is visible in summer 2023 vs summer 2024 imagery.",
+        "source": "picked by hand from a Hansen GFC v1.13 scan (2023-2024 loss clusters in Uzbekistan)"
       },
       "geometry": {
         "type": "Polygon",

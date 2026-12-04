@@ -2,8 +2,9 @@
   "type": "Feature",
   "properties": {
     "name": "uz_control_ugam",
-    "kind": "control",
-    "note": "Stable-forest control: 4 x 4 km box (exact in UTM 42N) centred at 41.5800N 69.9150E, Tashkent Region, Uzbekistan (Ugam-Chatkal area). 60% WorldCover 2021 tree cover, zero Hansen GFC v1.13 loss pixels (2001-2025) in the whole box; densest loss-free 4 km window found in the Uzbek parts of Zaamin and Ugam-Chatkal."
+    "role": "stable-forest control",
+    "description": "Ugam-Chatkal area, Tashkent Region; 4 x 4 km box (exact in UTM 42N) centred at 41.5800N 69.9150E with no Hansen loss 2001-2025. Open canopy: WorldCover tree cover is about three times the Hansen treecover2000 >= 30 % area. The densest loss-free 4 km window found in the Uzbek parts of Zaamin and Ugam-Chatkal (dense loss-free Zaamin windows lie in Tajikistan).",
+    "source": "found with a WorldCover / Hansen window scan, 2026-12-04"
   },
   "geometry": {
     "type": "Polygon",

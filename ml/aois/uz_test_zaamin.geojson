@@ -1,13 +1,10 @@
 {
   "type": "Feature",
   "properties": {
-    "id": "loss_01",
-    "kind": "loss",
-    "center_lat": 39.64319,
-    "center_lon": 68.51443,
-    "cells": 2,
-    "loss_ha": 5.72,
-    "latest_year": 2022
+    "name": "uz_test_zaamin",
+    "role": "test",
+    "description": "Mountain forest, Zaamin District, Jizzakh Region; Hansen maps loss in 2022. WorldCover 2021 and Hansen treecover2000 (>= 30 %) agree on the forest extent.",
+    "source": "aoi-finder candidate loss_01"
   },
   "geometry": {
     "type": "Polygon",

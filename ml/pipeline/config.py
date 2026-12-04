@@ -24,6 +24,7 @@ CACHE_DIR = DATA_DIR / "cache"
 RESULTS_DIR = DATA_DIR / "results"
 INPUTS_DIR = DATA_DIR / "inputs"
 VALIDATION_DOC = REPO_ROOT / "docs" / "validation.md"
+AOIS_DIR = ML_DIR / "aois"
 
 # --------------------------------------------------------------------------- AOI / grid
 AOI_MAX_AREA_KM2 = 100.0

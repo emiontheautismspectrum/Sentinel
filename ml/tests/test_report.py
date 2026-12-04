@@ -44,3 +44,28 @@ def test_rows_mark_label_coverage():
     assert none[report.COLUMNS.index("Precision")] == "not computed" and none[report.COLUMNS.index("TP")] == "not computed"
     # legacy file whose window is partly uncovered is still marked
     assert report.row(_metrics("d", (2024, 2026)))[col] == "labels incomplete (lower bound)"
+
+
+def test_aoi_table_from_files_and_metrics(tmp_path):
+    import json
+
+    aois = tmp_path / "aois"
+    aois.mkdir()
+    poly = {"type": "Polygon", "coordinates": [[[69, 41], [69.01, 41], [69.01, 41.01], [69, 41]]]}
+    (aois / "a.geojson").write_text(json.dumps({"type": "Feature", "geometry": poly,
+        "properties": {"name": "a", "role": "demo", "description": "plantation | orchard"}}))
+    (aois / "b.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": [
+        {"type": "Feature", "geometry": poly, "properties": {"name": "b", "role": "control"}}]}))
+    m = _metrics("run_a", (2023, 2024))
+    m["aoi_id"], m["forest_before_ha"], m["reference"]["forest_2000_ha"] = "a", 80.18, 0.0
+    table = report.render_aoi_table([m], aois)
+    assert "| `a` | demo | 80.2 | 0.0 | plantation / orchard |" in table
+    assert "| `b` | control | not run | not run |  |" in table
+
+    doc = tmp_path / "validation.md"
+    doc.write_text(f"x\n{report.AOI_START}\nSTALE\n{report.AOI_END}\ny\n{report.START}\nSTALE\n{report.END}\nz\n")
+    path = tmp_path / "metrics.json"
+    path.write_text(json.dumps(m))
+    report.update_validation_doc([path], doc, aois)
+    text = doc.read_text()
+    assert "STALE" not in text and "| `a` | demo |" in text and "`run_a`" in text and text.endswith("z\n")

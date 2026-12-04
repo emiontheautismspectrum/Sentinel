@@ -1,13 +1,10 @@
 {
   "type": "Feature",
   "properties": {
-    "id": "loss_02",
-    "kind": "loss",
-    "center_lat": 41.65541,
-    "center_lon": 69.79902,
-    "cells": 3,
-    "loss_ha": 3.01,
-    "latest_year": 2025
+    "name": "uz_demo_bostanliq",
+    "role": "demo candidate",
+    "description": "Bostanliq area, Tashkent Region; Hansen maps loss in 2025, visible only from summer 2026 imagery. WorldCover maps far more tree cover than Hansen treecover2000 at >= 30 % canopy: mostly open or sparse tree cover.",
+    "source": "aoi-finder candidate loss_02"
   },
   "geometry": {
     "type": "Polygon",

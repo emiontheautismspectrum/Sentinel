@@ -69,9 +69,10 @@ too cloudy, auth missing, network) print one error line and exit with code 2.
 limited to 100 km2 and their bounding box to 200 km2 (`config.py`).
 
 AOIs in `ml/aois/` (all in Uzbekistan; roles and results in `docs/validation.md`):
-`uz_demo_namangan` (best demo, Hansen loss 2024), `uz_test_zaamin` (Hansen loss
+`uz_demo_namangan` (demo; tree cover loss in 2024, likely a plantation or
+orchard on the floodplain, not natural forest), `uz_test_zaamin` (Hansen loss
 2022), `uz_demo_bostanliq` (Hansen loss 2025, visible from summer 2026),
-`uz_control_ugam` (stable forest, no Hansen loss 2001-2025) and
+`uz_control_ugam` (stable-forest control, open canopy, no Hansen loss 2001-2025) and
 `uz_negative_syrdarya` (forest mask check: irrigated fields outside the mask).
 
 Tests (no network): `pytest ml`
