@@ -307,6 +307,13 @@ run that are already on disk are reused after the same checks. The manifests
 the bytes downloaded and stored, and every file's SHA-256.
 
 <!-- SUBSET:START -->
+| Split | Tiles | Tiles per id bin (bin: tiles) | Ids | Windows read | Stored | Downloaded |
+|---|---|---|---|---|---|---|
+| train | 150 of 4,996 usable | 0: 17, 1: 16, 2: 17, 3: 17, 4: 16, 5: 17, 6: 17, 7: 16, 8: 17 | 0..7392 in 10 bins | 28 | 0.72 GB | 0.88 GB |
+| val | 50 of 1,227 usable | 0: 12, 1: 13, 2: 12, 3: 13 | 7393..8697 in 4 bins | 3 | 0.24 GB | 0.42 GB |
+| test | 50 of 772 usable | 0: 17, 1: 17, 2: 16 | 0..1735 in 5 bins | 9 | 0.24 GB | 0.41 GB |
+
+Downloaded by `training.fetch` in all runs: 1.71 GB of the 10 GB cap (table written by `python -m training.fetch --readme`).
 <!-- SUBSET:END -->
 
 ### Features and model
@@ -424,7 +431,11 @@ confidence intervals, excluding "unsure" points (and counting them).
   read from the middle of the archives under a 10 GB cap (see the subset table
   above). An earlier attempt streamed the archives from the start; it was stopped
   after about 8 GB in total (val 4.0 GB, train 2.5 GB, test 1.5 GB at the last log
-  lines) because it reached only the first region; valid files from it are reused.
+  lines) because it reached only the first region; valid files from it are reused,
+  and its unused files stay on disk (not in any manifest). Region coverage: train
+  has tiles in 9 of 10 id bins (the last bin, ids 6654-7392, has no reachable
+  labels); test in 3 of 5 bins (ids 0-1041), because the loose "before" images of
+  the earlier upload exist only there; val in all 4 bins.
   The 2020-2024 pair is not used for training or Level 3.
 - **Train and val labels from an earlier revision** of the same dataset (loose
   files), checked against the released test labels; train tiles without a loose
