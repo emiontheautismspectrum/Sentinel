@@ -42,6 +42,26 @@ def test_bad_aoi(tmp_path, geometry, match):
         load_aoi(_write(tmp_path, geometry))
 
 
+@pytest.mark.parametrize("wrapper", ["polygon", "feature", "collection"])
+def test_accepts_polygon_feature_or_single_feature_collection(tmp_path, wrapper):
+    poly = _square(68.5, 39.63, 0.02)
+    feature = {"type": "Feature", "properties": {"id": "loss_01", "kind": "loss"}, "geometry": poly}
+    data = {"polygon": poly, "feature": feature, "collection": {"type": "FeatureCollection", "features": [feature]}}[wrapper]
+    path = tmp_path / "uz_test_zaamin.geojson"
+    path.write_text(json.dumps(data))
+    aoi = load_aoi(path)
+    assert aoi.name == "uz_test_zaamin"  # no "name" property -> file name
+    assert aoi.epsg == 32642 and aoi.area_km2 == pytest.approx(3.8, rel=0.1)
+
+
+def test_feature_collection_with_two_features_is_rejected(tmp_path):
+    feature = {"type": "Feature", "properties": {}, "geometry": _square(68.5, 39.63, 0.02)}
+    path = tmp_path / "two.geojson"
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": [feature, feature]}))
+    with pytest.raises(PipelineError, match="exactly one feature"):
+        load_aoi(path)
+
+
 def test_long_diagonal_strip_hits_bbox_limit(tmp_path):
     # ~0.002 deg wide, ~0.9 deg long diagonal: small area, huge bounding box
     coords = [[69.0, 41.0], [69.9, 41.7], [69.902, 41.7], [69.002, 41.0], [69.0, 41.0]]
