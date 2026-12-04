@@ -1,6 +1,6 @@
 """Command-line entry point.
 
-    python -m pipeline.run --aoi ml/aois/example.geojson \
+    python -m pipeline.run --aoi ml/aois/uz_demo_namangan.geojson \
         --before 2023-06-01/2023-08-31 --after 2024-06-01/2024-08-31 \
         --source copernicus --evaluate
 """

@@ -1,0 +1,35 @@
+{
+  "type": "Feature",
+  "properties": {
+    "name": "uz_control_ugam",
+    "kind": "control",
+    "note": "Stable-forest control: 4 x 4 km box (exact in UTM 42N) centred at 41.5800N 69.9150E, Tashkent Region, Uzbekistan (Ugam-Chatkal area). 60% WorldCover 2021 tree cover, zero Hansen GFC v1.13 loss pixels (2001-2025) in the whole box; densest loss-free 4 km window found in the Uzbek parts of Zaamin and Ugam-Chatkal."
+  },
+  "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+      [
+        [
+          69.890763,
+          41.562176
+        ],
+        [
+          69.938728,
+          41.561794
+        ],
+        [
+          69.93925,
+          41.597819
+        ],
+        [
+          69.891258,
+          41.598201
+        ],
+        [
+          69.890763,
+          41.562176
+        ]
+      ]
+    ]
+  }
+}

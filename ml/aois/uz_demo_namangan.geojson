@@ -1,0 +1,40 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "uz_demo_namangan",
+        "kind": "demo",
+        "note": "Demo AOI, ~3.4 x 3.4 km on the Syr Darya floodplain, Mingbulak District, Namangan Region, Uzbekistan. Hansen GFC v1.13 maps ~8.6 ha of tree cover loss here in 2024; a clearing is clearly visible in summer 2023 vs summer 2024 imagery."
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              71.559,
+              40.8507
+            ],
+            [
+              71.599,
+              40.8507
+            ],
+            [
+              71.599,
+              40.8807
+            ],
+            [
+              71.559,
+              40.8807
+            ],
+            [
+              71.559,
+              40.8507
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

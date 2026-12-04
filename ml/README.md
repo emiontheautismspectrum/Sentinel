@@ -44,7 +44,7 @@ Copy `ml/.env.example` to `ml/.env` (gitignored) and fill in what you need.
 
 ```powershell
 python -m pipeline.run `
-  --aoi ml/aois/example.geojson `
+  --aoi ml/aois/uz_demo_namangan.geojson `
   --before 2023-06-01/2023-08-31 `
   --after 2024-06-01/2024-08-31 `
   --source copernicus `
@@ -61,9 +61,11 @@ too cloudy, auth missing, network) print one error line and exit with code 2.
 `SENTINEL_DATA_DIR` (environment or `ml/.env`) moves `data/` elsewhere. AOIs are
 limited to 100 km2 and their bounding box to 200 km2 (`config.py`).
 
-`ml/aois/example.geojson` is a **placeholder** AOI (3.4 x 3.4 km on the Syr Darya
-floodplain, Namangan Region), chosen only because Hansen maps a small 2024 loss
-patch there. Replace it with the team's real AOIs.
+AOIs in `ml/aois/` (all in Uzbekistan; roles and results in `docs/validation.md`):
+`uz_demo_namangan` (best demo, Hansen loss 2024), `uz_test_zaamin` (Hansen loss
+2022), `uz_demo_bostanliq` (Hansen loss 2025, visible from summer 2026),
+`uz_control_ugam` (stable forest, no Hansen loss 2001-2025) and
+`uz_negative_syrdarya` (forest mask check: irrigated fields outside the mask).
 
 Tests (no network): `pytest ml`
 

@@ -105,3 +105,8 @@ def test_reference_tiles_and_label_years():
 
     lossyear = np.array([0, 22, 23, 24, 25], np.uint8)
     np.testing.assert_array_equal(hansen.loss_label(lossyear, 2023, 2024), [False, False, True, True, False])
+    # Two-year gap (Bostanliq rerun): summer 2024 vs summer 2026 -> loss years 2024, 2025, 2026
+    b2, a2 = parse_period("2024-06-01/2024-08-31"), parse_period("2026-06-01/2026-08-31")
+    assert hansen.label_years(b2, a2) == (2024, 2026)
+    lossyear = np.array([0, 23, 24, 25, 26, 27], np.uint8)
+    np.testing.assert_array_equal(hansen.loss_label(lossyear, 2024, 2026), [False, False, True, True, True, False])
