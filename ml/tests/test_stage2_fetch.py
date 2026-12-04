@@ -125,3 +125,38 @@ def test_id_bins_cover_the_range():
     bins = [fetch.bin_of(i, spec) for i in range(1000)]
     assert bins[0] == 0 and bins[-1] == 9
     assert all(np.bincount(bins) == 100)
+
+
+def test_unknown_repeat_offsets_never_give_trusted_wrong_bytes():
+    # Built so that a match coded with a repeat offset set before the window decodes
+    # to plausible bytes from a zero run (found by review): with only two decodings
+    # that start with the same default repeat offsets, such bytes were trusted.
+    rng = np.random.default_rng(7)
+    p = 600
+    members = []
+    for i in range(8):
+        v = rng.integers(0, 256, p, dtype=np.uint8).tobytes()
+        u = rng.integers(0, 256, p - 64, dtype=np.uint8).tobytes()
+        body = (u + bytes(64) + u + rng.integers(0, 256, 20_000, dtype=np.uint8).tobytes()
+                + bytes(100) + v * 20 + bytes(100) + rng.integers(0, 256, 600_000, dtype=np.uint8).tobytes())
+        members.append((f"val/A/T_{i:05d}_A.tif", body))
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for name, data in members:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    params = zstandard.ZstdCompressionParameters.from_level(6, window_log=19, write_content_size=False)
+    data = zstandard.ZstdCompressor(compression_params=params).compress(buf.getvalue())
+    truth = dict(members)
+    found = 0
+    for start in range(5000, len(data) - 2_500_000, 37_000):
+        arc = LocalArchive(data).open()
+        try:
+            got = zstd_seek.read_members(arc, start, 2_500_000)
+        except Exception:
+            continue
+        for name, body, _ in got:
+            assert body == truth[name], (start, name)
+            found += 1
+    assert found > 0

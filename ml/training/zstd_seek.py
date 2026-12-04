@@ -9,11 +9,12 @@ range request:
 2. decode from the first block that does not depend on entropy tables of earlier,
    unseen blocks, inside a synthetic frame header with the archive's window size
    and a zero-filled dictionary standing in for the unseen history;
-3. decode the window a second time, starting a few blocks later and with a
-   different stand-in history; a byte that depends on anything unseen (data
-   before the window, the repeat offsets at a start) differs between the two
-   decodings, and wrong bytes can travel far through chained back-references,
-   so only bytes on which both decodings agree are trusted;
+3. decode the window twice more: once a few blocks later with a different
+   stand-in history, once from that later block with yet another history and
+   other initial repeat offsets (a zstd-format dictionary); a byte that depends
+   on anything unseen (data before the window, the repeat offsets) differs
+   between the decodings, and wrong bytes can travel far through chained
+   back-references, so only bytes on which all three agree are trusted;
 4. find tar headers (checksum-verified) in the decoded bytes and cut out the
    members that lie completely inside and consist only of trusted bytes.
 `training.fetch` still checks every image against the per-file statistics in the
@@ -145,13 +146,51 @@ def _fill(window_size: int, seed: int) -> bytes:
     return np.random.default_rng(seed).integers(1, 256, window_size, dtype=np.uint8).tobytes()
 
 
+# Repeat offsets of the third decoding: anything but zstd's defaults (1, 4, 8).
+ALT_REPEAT_OFFSETS = (409_603, 307_201, 204_803)  # far back: into the random stand-in history
+_DICT_HEADER: bytes | None = None
+
+
+def _dict_header() -> bytes:
+    """Magic, id and entropy tables of a valid zstd-format dictionary, up to (not
+    including) its three repeat offsets. A zstd-format dictionary is the only way to
+    start a frame with repeat offsets other than (1, 4, 8); its tables are never used,
+    because decoding starts only at blocks that carry their own tables."""
+    global _DICT_HEADER
+    if _DICT_HEADER is None:
+        import struct
+
+        import numpy as np
+
+        rng = np.random.default_rng(0)
+        words = [bytes(rng.integers(97, 123, int(rng.integers(3, 9)), dtype=np.uint8)) for _ in range(300)]
+        samples = [b" ".join(words[j] for j in rng.integers(0, 300, 200)) for _ in range(2000)]
+        raw = zstandard.train_dictionary(16384, samples).as_bytes()
+        default = struct.pack("<3I", 1, 4, 8)  # ZDICT writes the default repeat offsets
+        if raw.count(default) != 1:
+            raise PipelineError("could not locate the repeat offsets in the helper dictionary")
+        _DICT_HEADER = raw[:raw.index(default)]
+    return _DICT_HEADER
+
+
+def _history(window_size: int, seed: int, reps: tuple[int, int, int] | None) -> zstandard.ZstdCompressionDict:
+    fill = _fill(window_size, seed)
+    if reps is None:  # raw content: repeat offsets start at (1, 4, 8)
+        return zstandard.ZstdCompressionDict(fill, dict_type=zstandard.DICT_TYPE_RAWCONTENT)
+    import struct
+
+    return zstandard.ZstdCompressionDict(_dict_header() + struct.pack("<3I", *reps) + fill,
+                                         dict_type=zstandard.DICT_TYPE_FULLDICT)
+
+
 def _decode_from(buf: bytes, blocks: list[tuple[int, int, int]], first: int, window_descriptor: int,
-                 window_size: int, seed: int) -> tuple[bytes, list[int]] | None:
+                 window_size: int, seed: int, reps: tuple[int, int, int] | None = None
+                 ) -> tuple[bytes, list[int]] | None:
     """Decode blocks[first:] after a synthetic frame header. Returns (output, output
     length before each decoded block and after the last), or None if the start fails."""
     header = MAGIC + bytes([0x00, window_descriptor])
-    prefix = zstandard.ZstdCompressionDict(_fill(window_size, seed), dict_type=zstandard.DICT_TYPE_RAWCONTENT)
-    d = zstandard.ZstdDecompressor(dict_data=prefix, max_window_size=max(window_size, 1 << 20)).decompressobj()
+    d = zstandard.ZstdDecompressor(dict_data=_history(window_size, seed, reps),
+                                   max_window_size=max(window_size, 1 << 20)).decompressobj()
     out, cum = bytearray(), [0]
     try:
         for j, (pos, _, body) in enumerate(blocks[first:]):
@@ -167,14 +206,18 @@ def _decode_from(buf: bytes, blocks: list[tuple[int, int, int]], first: int, win
 
 def decode_window(buf: bytes, chain: list[tuple[int, int, int]], window_descriptor: int, window_size: int,
                   gap: int = 4):
-    """Decode a window twice and keep only what both decodings agree on.
+    """Decode a window three times and keep only what all decodings agree on.
 
-    Decoding A starts at the first block that decodes, with a zero history; B starts
-    at least `gap` blocks later, with a different (never zero) history. Bytes that
-    depend on data before the window, or on the unknown repeat offsets at a start,
-    come out differently in A and B, so a byte equal in both is the true byte.
+    Two things before the window are unknown: the history (earlier output) and the
+    three repeat offsets. A starts at the first block that decodes, with a zero
+    history; B starts at least `gap` blocks later with a random, never-zero history;
+    both start with the default repeat offsets. C starts where B starts, with another
+    random history and other repeat offsets. A byte that depends on the unknown
+    history differs between A and B (and C); a byte that depends on the unknown
+    repeat offsets differs between B and C, even when A and B run in lockstep (no
+    sequences between their starts). So a byte equal in A, B and C is the true byte.
     Returns (B's output, B's per-block output offsets, index of B's first block,
-    boolean array: B's byte agrees with A's).
+    complete blocks, boolean array: the byte is trusted).
     """
     import numpy as np
 
@@ -189,10 +232,17 @@ def decode_window(buf: bytes, chain: list[tuple[int, int, int]], window_descript
     if b is None:
         raise PipelineError("could not start a second, independent decoding in the window")
     ib, (out_b, cum_b) = b
+    if ib - ia >= len(cum_a):
+        raise PipelineError("the first decoding stopped before the second one started")
+    c = _decode_from(buf, complete, ib, window_descriptor, window_size, 2, ALT_REPEAT_OFFSETS)
+    if c is None:
+        raise PipelineError("the third decoding could not start where the second did")
+    out_c, _ = c
     shift = cum_a[ib - ia]
-    n = max(0, min(len(out_b), len(out_a) - shift))
+    n = max(0, min(len(out_b), len(out_a) - shift, len(out_c)))
+    vb = np.frombuffer(out_b, np.uint8, n)
     agree = np.zeros(len(out_b), bool)
-    agree[:n] = np.frombuffer(out_b, np.uint8, n) == np.frombuffer(out_a, np.uint8, n, offset=shift)
+    agree[:n] = (vb == np.frombuffer(out_a, np.uint8, n, offset=shift)) & (vb == np.frombuffer(out_c, np.uint8, n))
     return out_b, cum_b, ib, complete, agree
 
 
