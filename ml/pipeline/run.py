@@ -97,6 +97,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--after", required=True, help="period after, YYYY-MM-DD/YYYY-MM-DD")
     p.add_argument("--source", choices=("copernicus", "local"), default="copernicus")
     p.add_argument("--inputs-dir", type=Path, default=config.INPUTS_DIR, help="folder with GeoTIFFs for --source local")
+    p.add_argument(
+        "--local-offset", choices=config.LOCAL_OFFSET_CHOICES, default=config.LOCAL_OFFSET_DEFAULT,
+        help="--source local: BOA_ADD_OFFSET of the files (0 or -1000), or auto = decide per file from tags and "
+             "clear water (default auto)",
+    )
     p.add_argument("--evaluate", action="store_true", help="compare with Hansen GFC and write metrics.json")
     p.add_argument(
         "--allow-old-mask", action="store_true",
@@ -236,14 +241,18 @@ def _run_steps(args, aoi, aoi_mask, before_p, after_p, run_id: str, out_dir: Pat
             return fetch_scenes(aoi, period, non_interactive=args.non_interactive)
     else:
         from .sources.local_files import fetch_scenes as fetch_local
+        from .sources.local_files import parse_local_offset
+
+        local_offset = parse_local_offset(args.local_offset)
 
         def fetch(period):
-            return fetch_local(aoi, period, args.inputs_dir)
+            return fetch_local(aoi, period, args.inputs_dir, local_offset=local_offset)
 
     composites, inputs_info = {}, {}
     for key, period in (("before", before_p), ("after", after_p)):
         with step(f"fetch {key} ({args.source})"):
             stack = fetch(period)
+        warnings.extend(stack.warnings)  # already logged by the source
         if key == "after" and stack.input_offset != inputs_info["before"]["input_boa_offset"]:
             raise PipelineError(
                 f"'before' and 'after' inputs use different reflectance scaling (BOA_ADD_OFFSET "

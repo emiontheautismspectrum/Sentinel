@@ -65,16 +65,20 @@ def make_scenario(tmp_path, monkeypatch):
         src_shape = (int((top - bottom + 200) / 20), int((right - left + 200) / 20))
         cut = np.zeros(src_shape, bool)
         cut[20:40, 20:40] = True  # 400 m x 400 m clear-cut = 16 ha
+        pond = np.zeros(src_shape, bool)
+        pond[-20:, -30:] = True  # clear water in the non-forest bottom rows: the dark target for --local-offset auto
         inputs = tmp_path / "inputs"
         inputs.mkdir(exist_ok=True)
         for k in range(4):
             for year, cleared in ((year_before, False), (year_after, True)):
                 day = date(year, 6, 10) + timedelta(days=10 * k)
-                scl = np.full(src_shape, 4)
+                scl = np.where(pond, 6, 4)
                 if k == 0:
                     scl[:5, :] = 9  # some cloud in the first scene
-                values = {"B02": 500, "B03": 700, "B04": np.where(cleared & cut, 1500, 400),
-                          "B08": np.where(cleared & cut, 2000, 3500), "B11": 1500, "B12": 900}
+                values = {"B02": np.where(pond, 400, 500), "B03": np.where(pond, 500, 700),
+                          "B04": np.where(cleared & cut, 1500, np.where(pond, 300, 400)),
+                          "B08": np.where(cleared & cut, 2000, np.where(pond, 200, 3500)),
+                          "B11": np.where(pond, 120, 1500), "B12": np.where(pond, 80, 900)}
                 write_scene(inputs / f"S2_{day:%Y%m%d}.tif", src_transform, f"EPSG:{grid.epsg}", src_shape, values, scl)
 
         forest = np.zeros(grid.shape, np.uint8) + 30

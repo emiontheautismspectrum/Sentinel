@@ -10,7 +10,7 @@ Contract (shared by `copernicus` and `local_files`):
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 import numpy as np
@@ -27,6 +27,7 @@ class SceneStack:
     bands: dict[str, np.ndarray]  # band -> (T, H, W) int16 DN (CDSE delivers int16)
     scl: np.ndarray  # (T, H, W) uint8
     input_offset: int = 0  # BOA_ADD_OFFSET found in the inputs (0 or -1000), already removed
+    warnings: list[str] = field(default_factory=list)  # e.g. dropped files; copied to result.json
 
     def __post_init__(self) -> None:
         t = len(self.dates)
