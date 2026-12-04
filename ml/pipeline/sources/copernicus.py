@@ -197,4 +197,5 @@ def fetch_scenes(
                 indent=2,
             )
         )
-    return stack_from_files(files, aoi, period)
+    # CDSE collection metadata: scale 0.0001, offset 0 (see config.S2_DN_OFFSET).
+    return stack_from_files(files, aoi, period, known_offset=0)

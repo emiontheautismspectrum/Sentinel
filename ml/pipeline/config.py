@@ -47,7 +47,19 @@ S2_MAX_SCENE_CLOUD_COVER = 80
 # BOA_ADD_OFFSET. Files for --source local must follow the same convention.
 S2_DN_SCALE = 1.0 / 10000.0
 S2_DN_OFFSET = 0.0
-S2_DN_NODATA = 0  # "DN=0 remains the NO_DATA value" (SentiWiki, S2 products, L2A)
+# No-data sentinel of DN stacks inside the pipeline (int16 minimum). Raw ESA files
+# use DN 0 as no data ("DN=0 remains the NO_DATA value", SentiWiki S2 products);
+# local_files.py maps that to this value on reading.
+S2_DN_NODATA = -32768
+# BOA_ADD_OFFSET of processing baseline >= 04.00 products (DN = reflectance*10000 + 1000).
+S2_BOA_ADD_OFFSET = -1000
+# Offset detection for local files without metadata: share of clear B02-B04 pixels
+# below DN 1000. With the offset that share is ~0 (it would mean negative reflectance).
+OFFSET_DETECT_BANDS = ("B02", "B03", "B04")
+OFFSET_DETECT_DN = 1000
+OFFSET_MAX_SHARE_BELOW = 0.001  # at most this share below 1000 -> offset present
+NO_OFFSET_MIN_SHARE_BELOW = 0.01  # at least this share below 1000 -> no offset
+OFFSET_DETECT_MIN_PIXELS = 1000
 
 # Scene Classification (SCL) classes treated as invalid observations.
 # Source: SentiWiki, Sentinel-2 Processing, Level-2A "Table 3: Scene classification

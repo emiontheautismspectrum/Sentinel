@@ -191,10 +191,15 @@ def _run_steps(args, aoi, aoi_mask, before_p, after_p, run_id: str, out_dir: Pat
     for key, period in (("before", before_p), ("after", after_p)):
         with step(f"fetch {key} ({args.source})"):
             stack = fetch(period)
+        if key == "after" and stack.input_offset != inputs_info["before"]["input_boa_offset"]:
+            raise PipelineError(
+                f"'before' and 'after' inputs use different reflectance scaling (BOA_ADD_OFFSET "
+                f"{inputs_info['before']['input_boa_offset']} vs {stack.input_offset}); harmonize the inputs first."
+            )
         with step(f"cloud mask + composite {key}"):
             valid = valid_observations(stack)
             comp = median_composite(stack, valid)
-            n_scenes = len(stack.dates)
+            n_scenes, input_offset = len(stack.dates), stack.input_offset
             del stack, valid
             empty_share = check_coverage(comp, aoi_mask)
             write_composite(comp, out_dir, f"composite_{key}")
@@ -202,6 +207,7 @@ def _run_steps(args, aoi, aoi_mask, before_p, after_p, run_id: str, out_dir: Pat
         inputs_info[key] = {
             "period": period.label,
             "scenes": n_scenes,
+            "input_boa_offset": input_offset,
             "aoi_share_without_clear_obs": round(empty_share, 4),
             "median_clear_obs": float(np.median(comp.count[aoi_mask])),
         }

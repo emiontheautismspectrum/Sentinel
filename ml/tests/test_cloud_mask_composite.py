@@ -33,10 +33,11 @@ def _stack(grid, period, dn_values, scl_values):
     return SceneStack(period=period, grid=grid, dates=dates, bands=bands, scl=scl)
 
 
-def test_valid_observations_also_drop_zero_dn(utm_grid, summer_2023):
-    stack = _stack(utm_grid, summer_2023, [1000, 0, 2000], [4, 4, 9])
+def test_valid_observations_drop_nodata_dn_but_keep_zero(utm_grid, summer_2023):
+    stack = _stack(utm_grid, summer_2023, [1000, config.S2_DN_NODATA, 2000, 0], [4, 4, 9, 4])
     valid = valid_observations(stack)
     assert valid[0].all() and not valid[1].any() and not valid[2].any()
+    assert valid[3].all()  # harmonized DN 0 (reflectance 0) is a value, not no data
 
 
 def test_median_ignores_cloudy_observations(utm_grid, summer_2023):

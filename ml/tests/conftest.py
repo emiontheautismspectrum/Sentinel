@@ -22,3 +22,11 @@ def summer_2023() -> Period:
 @pytest.fixture
 def rng() -> np.random.Generator:
     return np.random.default_rng(42)
+
+
+@pytest.fixture
+def scenario(tmp_path, monkeypatch):
+    """Factory for a synthetic AOI + clear-cut CLI scenario (see helpers.make_scenario)."""
+    from helpers import make_scenario
+
+    return make_scenario(tmp_path, monkeypatch)

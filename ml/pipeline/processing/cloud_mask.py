@@ -27,7 +27,7 @@ def scl_valid(scl: np.ndarray, invalid_classes: Iterable[int] = config.SCL_INVAL
 
 
 def valid_observations(stack: SceneStack, invalid_classes: Iterable[int] = config.SCL_INVALID_CLASSES) -> np.ndarray:
-    """(T, H, W) boolean: SCL says clear AND every spectral band has data (DN != 0)."""
+    """(T, H, W) boolean: SCL says clear AND every spectral band has data (DN != S2_DN_NODATA)."""
     valid = scl_valid(stack.scl, invalid_classes)
     for arr in stack.bands.values():
         valid &= arr != config.S2_DN_NODATA

@@ -3,8 +3,8 @@
 Contract (shared by `copernicus` and `local_files`):
 - one entry per acquisition date inside the period, sorted by date;
 - spectral bands B02, B03, B04, B08, B11, B12 as int16 digital numbers (DN) on the
-  10 m pipeline grid, where reflectance = (DN + S2_DN_OFFSET) * S2_DN_SCALE and DN 0
-  means no data;
+  10 m pipeline grid, harmonized so that reflectance = (DN + S2_DN_OFFSET) * S2_DN_SCALE
+  (no BOA_ADD_OFFSET left), with config.S2_DN_NODATA (-32768) as no data;
 - the SCL band as uint8 on the same grid (nearest-neighbour resampled).
 """
 
@@ -26,6 +26,7 @@ class SceneStack:
     dates: list[date]
     bands: dict[str, np.ndarray]  # band -> (T, H, W) int16 DN (CDSE delivers int16)
     scl: np.ndarray  # (T, H, W) uint8
+    input_offset: int = 0  # BOA_ADD_OFFSET found in the inputs (0 or -1000), already removed
 
     def __post_init__(self) -> None:
         t = len(self.dates)

@@ -152,10 +152,22 @@ that offset, so no offset is applied (`S2_DN_OFFSET = 0`).
 
 One GeoTIFF per acquisition date anywhere under `data/inputs/`, the date in the
 file name as `YYYY-MM-DD` or `YYYYMMDD`. Bands B02, B03, B04, B08, B11, B12 (DN,
-scale 0.0001, offset 0, 0 = no data) and SCL, identified by band descriptions or,
-without descriptions, exactly these 7 bands in this order. Any CRS/resolution;
-bands are resampled onto the 10 m grid with nearest neighbour. A Copernicus cache
-folder (`data/cache/s2/<key>/`) is itself a valid input folder.
+scale 0.0001) and SCL, identified by band descriptions or, without descriptions,
+exactly these 7 bands in this order. Any CRS/resolution; bands are resampled onto
+the 10 m grid with nearest neighbour. A Copernicus cache folder
+(`data/cache/s2/<key>/`) is itself a valid input folder.
+
+- **Offset.** Raw products from processing baseline 04.00 store DN = reflectance x
+  10000 + 1000. The offset of each file is read from its metadata
+  (`BOA_ADD_OFFSET*` or `PROCESSING_BASELINE` tag, or a GDAL band scale 0.0001 with
+  offset -0.1). Without metadata it is detected from the clear-sky B02-B04 values of
+  the whole period: with the offset almost none are below DN 1000 (at most 0.1 %),
+  without it at least 1 % are. Anything in between is refused, and so are periods
+  that mix scalings and before/after pairs with different scalings. Values are
+  harmonized to "no offset" on reading.
+- **No data.** -32768 and the file's declared nodata value are always no data. DN 0
+  is no data only when the file declares no nodata value or carries the offset (ESA
+  convention); with a declared nodata such as -32768 (CDSE output), 0 is a value.
 
 ## Deviations from the brief
 
