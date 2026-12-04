@@ -98,7 +98,7 @@ def test_training_refuses_test_tiles(tmp_path, rng):
     df = pd.read_parquet(tmp_path / "pixels_train.parquet")
     df["tile"] = pd.Categorical(["UA_FOREST_CHANGE_TEST_00007"] * len(df))
     df.to_parquet(tmp_path / "pixels_train.parquet", index=False)
-    with pytest.raises(AssertionError, match="test tiles"):
+    with pytest.raises(leakage.LeakageError, match="test tiles"):
         train.train(data_dir=tmp_path, artifacts_dir=tmp_path / "art", version="rf_y",
                     rf_params={"n_estimators": 2, "n_jobs": 1})
 
@@ -127,15 +127,18 @@ def test_leakage_guards(tmp_path):
     te_far = _ref(tmp_path, "test", 2, 31.0, 50.0)
     te_overlap = _ref(tmp_path, "test", 3, 30.01, 49.99)  # 256 x 10 m tiles: these two overlap
     leakage.assert_disjoint([tr], [te_far], tmp_path)
-    with pytest.raises(AssertionError, match="overlaps test tile"):
+    with pytest.raises(leakage.LeakageError, match="overlaps test tile"):
         leakage.assert_disjoint([tr], [te_overlap], tmp_path)
-    with pytest.raises(AssertionError, match="not a train tile"):
+    with pytest.raises(leakage.LeakageError, match="not a train tile"):
         leakage.assert_split_clean("train", [{**te_far, "split": "train"}], tmp_path)
-    with pytest.raises(AssertionError, match="belongs to test"):
+    with pytest.raises(leakage.LeakageError, match="belongs to test"):
         leakage.assert_split_clean("train", [te_far], tmp_path)
     # A training tile on top of a hold-out AOI (uz_test_zaamin, about 68.51 E 39.64 N) must be refused.
     on_aoi = _ref(tmp_path, "train", 4, 68.50, 39.66)
-    with pytest.raises(AssertionError, match="evaluation AOI"):
+    with pytest.raises(leakage.LeakageError, match="evaluation AOI"):
         leakage.assert_outside_aois([on_aoi], tmp_path, config.AOIS_DIR)
     leakage.assert_outside_aois([tr], tmp_path, config.AOIS_DIR)
+    # Without the test manifest the train/test check cannot run, so sampling must stop.
+    with pytest.raises(leakage.LeakageError, match="manifest_test.json is missing"):
+        leakage.assert_split_clean("train", [tr], tmp_path)
     assert {"uz_test_zaamin.geojson", "uz_demo_namangan.geojson"} <= set(leakage.holdout_aois())

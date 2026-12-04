@@ -67,6 +67,12 @@ def evaluate(root: Path = config.UKR_DIR, out_dir: Path = config.TRAINING_DIR, v
     train_refs = ukraine.manifest("train", root)["tiles"] + ukraine.manifest("val", root)["tiles"]
     leakage.assert_disjoint(train_refs, refs, root)
     model = load_model(version)
+    # The model must have been trained on the tiles checked above, not on an older manifest.
+    for split in ("train", "val"):
+        now = hashlib.sha256((root / f"manifest_{split}.json").read_bytes()).hexdigest()
+        if model.meta["data"][split]["tile_manifest_sha256"] != now:
+            raise leakage.LeakageError(f"{model.version} was trained from another manifest_{split}.json than the one "
+                                       "on disk; re-run sample and train before evaluating")
     parts = {m: {"filtered": [], "raw": []} for m in ("threshold", "rf")}
     n_domain = n_pos = 0
     for i, r in enumerate(refs, 1):

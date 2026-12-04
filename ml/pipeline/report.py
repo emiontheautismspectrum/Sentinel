@@ -91,11 +91,23 @@ def render_table(metrics: list[dict]) -> str:
 def collect_metrics(results_dir: Path = config.RESULTS_DIR) -> list[Path]:
     """metrics.json of every finished run (staging folders start with a dot and are skipped).
 
-    Model-comparison runs `<aoi>__<model>` of stage 2 are reported per level by
-    `python -m training.report`, not in this table.
+    Model-comparison runs `<aoi>__<model>` of stage 2 and any run of a Level 2 AOI
+    are reported per level by `python -m training.report`, not in this table.
     """
+    level2 = stage2_aois()
     return [p for p in sorted(results_dir.glob("*/metrics.json"))
-            if not p.parent.name.startswith(".") and "__" not in p.parent.name]
+            if not p.parent.name.startswith(".") and "__" not in p.parent.name
+            and json.loads(p.read_text(encoding="utf-8")).get("aoi_id") not in level2]
+
+
+def stage2_aois(aois_dir: Path = config.AOIS_DIR) -> set[str]:
+    """AOIs whose role marks them as stage-2 Level 2 evaluation areas."""
+    out = set()
+    for path in aois_dir.glob("*.geojson"):
+        props = _aoi_properties(path)
+        if "Level 2" in str(props.get("role", "")):
+            out.add(str(props.get("name") or path.stem))
+    return out
 
 
 def _aoi_properties(path: Path) -> dict:
@@ -111,9 +123,12 @@ def render_aoi_table(metrics: list[dict], aois_dir: Path = config.AOIS_DIR) -> s
     for m in metrics:
         areas.setdefault(m["aoi_id"], (m.get("forest_before_ha"), m["reference"].get("forest_2000_ha")))
     lines = ["| " + " | ".join(AOI_COLUMNS) + " |", "|" + "---|" * len(AOI_COLUMNS)]
+    level2 = stage2_aois(aois_dir)
     for path in sorted(aois_dir.glob("*.geojson")):
         props = _aoi_properties(path)
         name = str(props.get("name") or path.stem)
+        if name in level2:
+            continue  # listed in the stage-2 section of docs/validation.md
         wc, hansen = areas.get(name, (None, None))
         cells = [
             f"`{name}`", str(props.get("role", "n/a")),

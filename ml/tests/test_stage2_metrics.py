@@ -1,6 +1,7 @@
 """Strict vs boundary-tolerant vs object metrics on synthetic masks."""
 
 import numpy as np
+import pytest
 
 from pipeline.metrics import all_metrics, objects, strict, sum_counts, tolerant
 
@@ -68,3 +69,32 @@ def test_pooling_sums_counts():
     assert pooled["strict"]["recall"] == 0.5
     assert pooled["tolerant"]["recall"] == 0.5 and pooled["tolerant"]["precision"] == 1.0
     assert pooled["objects"]["ref_patches"] == 2 and pooled["objects"]["hit_rate"] == 0.5
+
+
+def test_tolerant_f1_is_zero_when_nothing_is_predicted():
+    from pipeline.metrics import strict, tolerant
+
+    ref = np.zeros((20, 20), bool)
+    ref[5:10, 5:10] = True
+    pred = np.zeros_like(ref)
+    dom = np.ones_like(ref)
+    assert strict(pred, ref, dom)["f1"] == 0.0
+    t = tolerant(pred, ref, dom, 10.0)
+    assert t["precision"] is None and t["recall"] == 0.0 and t["f1"] == 0.0
+    assert tolerant(pred, pred, dom, 10.0)["f1"] is None  # nothing predicted, nothing to find
+
+
+def test_patch_confidence_is_the_mean_probability_per_polygon(utm_grid):
+    from pipeline.models.rf import patch_confidence
+    from pipeline.postprocess.vectorize import polygonize
+
+    mask = np.zeros(utm_grid.shape, bool)
+    mask[10:20, 10:20] = True
+    mask[50:55, 60:70] = True
+    prob = np.full(utm_grid.shape, 0.1, np.float32)
+    prob[10:20, 10:20] = 0.9
+    prob[50:55, 60:65] = 0.6
+    prob[50:55, 65:70] = 0.8
+    patches = polygonize(mask, utm_grid, min_area_ha=0.0)
+    got = sorted(patch_confidence(prob, patches.mask, patches.polygons, utm_grid))
+    assert got == pytest.approx([0.7, 0.9], abs=1e-4)

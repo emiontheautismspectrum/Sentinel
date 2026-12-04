@@ -62,6 +62,19 @@ def test_label_sheet(tmp_path, utm_grid):
     assert html.count('data-v="loss"') == 40 and html.count('data-v="unsure"') == 40
     assert not re.search(r'src="(?!data:)', html), "the sheet must not load external files"
     assert "predicted_loss" not in html  # blind: strata are not shown
+    # No dNDVI chip (the threshold model's own variable); false colour for both dates instead.
+    assert 'alt="dNDVI"' not in html and html.count('alt="after, false colour"') == 40
+    # The browser storage key depends on the points, so a regenerated sheet never shows old labels.
+    key = re.search(r'const KEY = "label_sheet_" \+ AOI \+ "_" \+ "([^"]+)"', html).group(1)
+    assert re.fullmatch(r"\d+_40_.+_[0-9a-f]{16}", key)
+    # Coordinates are pixel centres of the drawn row/col.
+    from pyproj import Transformer
+
+    to_wgs = Transformer.from_crs(utm_grid.crs, "EPSG:4326", always_xy=True)
+    for p in meta["points"][:5]:
+        x, y = utm_grid.transform @ (p["col"] + 0.5, p["row"] + 0.5)
+        lon, lat = to_wgs.transform(x, y)
+        assert abs(lon - p["lon"]) < 1e-6 and abs(lat - p["lat"]) < 1e-6
 
 
 def test_allocation_moves_remainder():

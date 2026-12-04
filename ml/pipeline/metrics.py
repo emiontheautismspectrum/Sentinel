@@ -31,8 +31,12 @@ def _ratio(num: float, den: float) -> float | None:
 
 
 def _f1(p: float | None, r: float | None) -> float | None:
-    if p is None or r is None:
+    # As the strict F1 = 2TP / (2TP + FP + FN): undefined only when there is neither a
+    # prediction nor a reference; with only one of them nothing can match, so F1 = 0.
+    if p is None and r is None:
         return None
+    if p is None or r is None:
+        return 0.0
     return round(2 * p * r / (p + r), 4) if (p + r) > 0 else 0.0
 
 

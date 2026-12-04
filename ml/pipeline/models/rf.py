@@ -103,18 +103,29 @@ def detect_loss(model: RFModel, before: Mapping[str, np.ndarray], after: Mapping
     loss = np.zeros(prob.shape, dtype=bool)
     np.greater_equal(prob, thr, out=loss, where=decidable)
     return RFResult(loss=loss, prob=prob, decidable=decidable, version=model.version,
-                    params={"probability_threshold": thr, "feature_set": FEATURE_SET, "model_file": model.path.name})
+                    params={"probability_threshold": thr, "feature_set": FEATURE_SET, "model_file": model.path.name,
+                            "model_sha256": model_sha256(model.path)})
+
+
+def model_sha256(path: Path) -> str:
+    """Fingerprint of a saved model: a retrained model under the same version differs."""
+    import hashlib
+
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def patch_confidence(prob: np.ndarray, patch_mask: np.ndarray, polygons, grid) -> list[float]:
     """Mean predicted probability inside each polygon (pixel-centre rule, like the mask)."""
     from rasterio import features
 
-    out = []
-    for poly in polygons:
-        inside = features.rasterize([(poly, 1)], out_shape=grid.shape, transform=grid.transform,
-                                    fill=0, dtype="uint8").astype(bool) & patch_mask
-        vals = prob[inside]
-        vals = vals[np.isfinite(vals)]
-        out.append(round(float(vals.mean()), 4) if vals.size else None)
-    return out
+    polygons = list(polygons)
+    if not polygons:
+        return []
+    # One raster of polygon numbers (patches do not overlap), then sums per number.
+    ids = features.rasterize([(poly, i + 1) for i, poly in enumerate(polygons)], out_shape=grid.shape,
+                             transform=grid.transform, fill=0, dtype="int32")
+    ok = patch_mask & np.isfinite(prob) & (ids > 0)
+    n = len(polygons) + 1
+    sums = np.bincount(ids[ok], weights=prob[ok].astype(np.float64), minlength=n)
+    counts = np.bincount(ids[ok], minlength=n)
+    return [round(float(sums[i] / counts[i]), 4) if counts[i] else None for i in range(1, n)]

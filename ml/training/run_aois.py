@@ -53,8 +53,14 @@ def ensure_run(aoi: Path, before: str, after: str, model: str, rf_version: str =
     res = out / "result.json"
     if res.exists() and not force:
         r = json.loads(res.read_text(encoding="utf-8"))
-        if (r["period_before"], r["period_after"], r["model"]["version"]) == (
-                before, after, expected_version(model, rf_version)) and (out / "metrics.json").exists():
+        same = (r["period_before"], r["period_after"], r["model"]["version"]) == (
+            before, after, expected_version(model, rf_version)) and (out / "metrics.json").exists()
+        if same and model == "rf":
+            # Same version name is not enough: the saved model may have been retrained.
+            from pipeline.models.rf import artifact_paths, model_sha256
+
+            same = r["model"]["params"].get("model_sha256") == model_sha256(artifact_paths(rf_version)[0])
+        if same:
             log.info("reusing %s", out)
             return out
     argv = ["--aoi", str(aoi), "--before", before, "--after", after, "--source", "copernicus", "--evaluate",

@@ -47,6 +47,7 @@ def evaluate(
     decidable: np.ndarray,
     grid: Grid,
     labels_available: bool = True,
+    decidable_description: str = "NDVI valid in both periods",
 ) -> dict:
     """Metrics for the final mask (after the minimum-area filter) and the raw mask.
 
@@ -56,7 +57,7 @@ def evaluate(
     domain = decidable & forest & aoi_mask
     forest_aoi = forest & aoi_mask
     domain_info = {
-        "description": "AOI & WorldCover tree cover & NDVI valid in both periods",
+        "description": f"AOI & WorldCover tree cover & {decidable_description}",
         "pixels": int(np.count_nonzero(domain)),
         "area_ha": round(mask_area_ha(domain, grid), 2),
         "forest_pixels_without_data": int(np.count_nonzero(forest_aoi & ~decidable)),

@@ -15,6 +15,7 @@ from pathlib import Path
 from shapely.geometry import box, shape
 
 from pipeline import config
+from pipeline.errors import PipelineError
 
 from . import ukraine
 
@@ -33,6 +34,16 @@ def holdout_aois(aois_dir: Path = config.AOIS_DIR) -> dict[str, object]:
     return out
 
 
+class LeakageError(PipelineError):
+    """Training or evaluation data would mix splits or touch an evaluation AOI."""
+
+
+def _require(ok: bool, message: str) -> None:
+    # A real exception, not `assert`: these checks must survive `python -O`.
+    if not ok:
+        raise LeakageError(message)
+
+
 def _footprints(refs: list[dict], root: Path) -> dict[str, object]:
     return {r["tile"]: box(*ukraine.tile_bounds_wgs84(ukraine.read_grid(root / r["before"]))) for r in refs}
 
@@ -41,31 +52,32 @@ def assert_split_clean(split: str, refs: list[dict], root: Path = config.UKR_DIR
                        aois_dir: Path = config.AOIS_DIR) -> None:
     tag = f"_{split.upper()}_"
     for r in refs:
-        assert r["split"] == split, f"{r['tile']} is listed under {split} but belongs to {r['split']}"
-        assert tag in r["tile"], f"{r['tile']} is not a {split} tile"
+        _require(r["split"] == split, f"{r['tile']} is listed under {split} but belongs to {r['split']}")
+        _require(tag in r["tile"], f"{r['tile']} is not a {split} tile")
         for k in ("before", "after", "label"):
-            assert r[k].startswith(f"{split}/"), f"{r['tile']}: {k} path {r[k]} is outside {split}/"
+            _require(r[k].startswith(f"{split}/"), f"{r['tile']}: {k} path {r[k]} is outside {split}/")
     if split == "test":
         return
     test_man = root / "manifest_test.json"
-    if test_man.exists():
-        test_refs = json.loads(test_man.read_text(encoding="utf-8"))["tiles"]
-        assert_disjoint(refs, test_refs, root)
+    _require(test_man.exists(), f"{test_man} is missing: fetch the test split first, so {split} tiles can be "
+                                "checked against it")
+    test_refs = json.loads(test_man.read_text(encoding="utf-8"))["tiles"]
+    assert_disjoint(refs, test_refs, root)
     assert_outside_aois(refs, root, aois_dir)
 
 
 def assert_disjoint(train_refs: list[dict], test_refs: list[dict], root: Path = config.UKR_DIR) -> None:
     shared = {r["tile"] for r in train_refs} & {r["tile"] for r in test_refs}
-    assert not shared, f"tiles in both training and test: {sorted(shared)[:5]}"
+    _require(not shared, f"tiles in both training and test: {sorted(shared)[:5]}")
     a, b = _footprints(train_refs, root), _footprints(test_refs, root)
     for ta, ga in a.items():
         for tb, gb in b.items():
             # Touching edges are fine; any shared area is leakage.
-            assert ga.intersection(gb).area == 0, f"training tile {ta} overlaps test tile {tb}"
+            _require(ga.intersection(gb).area == 0, f"training tile {ta} overlaps test tile {tb}")
 
 
 def assert_outside_aois(refs: list[dict], root: Path = config.UKR_DIR, aois_dir: Path = config.AOIS_DIR) -> None:
     aois = holdout_aois(aois_dir)
     for tile, geom in _footprints(refs, root).items():
         for name, aoi in aois.items():
-            assert not geom.intersects(aoi), f"training tile {tile} overlaps evaluation AOI {name}"
+            _require(not geom.intersects(aoi), f"training tile {tile} overlaps evaluation AOI {name}")

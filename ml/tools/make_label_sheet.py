@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import html
 import io
 import json
@@ -96,9 +97,17 @@ def _png(rgb: np.ndarray, scale: int) -> str:
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
-def rgb_chip(bands: np.ndarray, names: list[str], limits: dict, r: int, c: int, half: int) -> np.ndarray:
+TRUE_COLOUR = ("B04", "B03", "B02")
+# SWIR2 / NIR / red: bare soil and burn scars look magenta-brown, healthy forest
+# green. Shown instead of a dNDVI chip, which is the threshold model's own decision
+# variable and would pull the labels toward that model.
+FALSE_COLOUR = ("B12", "B08", "B04")
+
+
+def rgb_chip(bands: np.ndarray, names: list[str], limits: dict, r: int, c: int, half: int,
+             combo: tuple[str, str, str] = TRUE_COLOUR) -> np.ndarray:
     chans = []
-    for b in ("B04", "B03", "B02"):
+    for b in combo:
         lo, hi = limits[b]
         win = _window(bands[names.index(b)], r, c, half)
         chans.append(np.clip((win - lo) / (hi - lo), 0, 1))
@@ -107,20 +116,11 @@ def rgb_chip(bands: np.ndarray, names: list[str], limits: dict, r: int, c: int, 
     return (rgb * 255).astype(np.uint8)
 
 
-def dndvi_chip(dndvi: np.ndarray, r: int, c: int, half: int, vmax: float = 0.5) -> np.ndarray:
-    """Diverging colours: red = NDVI dropped, white = no change, green = NDVI rose, grey = no data."""
-    win = _window(dndvi, r, c, half)
-    t = np.clip(win / vmax, -1, 1)
-    red, white, green = np.array([200, 30, 30]), np.array([245, 245, 245]), np.array([30, 140, 60])
-    tt = np.nan_to_num(t)[..., None]
-    rgb = np.where(tt < 0, white + (-tt) * (red - white), white + tt * (green - white))
-    rgb = np.where(np.isfinite(t)[..., None], rgb, 128)
-    return rgb.astype(np.uint8)
-
-
-def stretch(before: np.ndarray, after: np.ndarray, names: list[str], mask: np.ndarray) -> dict:
+def stretch(before: np.ndarray, after: np.ndarray, names: list[str], mask: np.ndarray,
+            bands: tuple[str, ...] = tuple(dict.fromkeys(TRUE_COLOUR + FALSE_COLOUR))) -> dict:
+    """Common per-band limits for both dates, so a change in brightness stays visible."""
     lim = {}
-    for b in ("B04", "B03", "B02"):
+    for b in bands:
         i = names.index(b)
         vals = np.concatenate([before[i][mask], after[i][mask]])
         vals = vals[np.isfinite(vals)]
@@ -151,11 +151,13 @@ tr.done td {{ background: #fafafa; }}
 <button id="export">Export CSV</button>
 <div class="legend">Question: was the forest at the centre pixel (inside the small yellow square, 10 m) cleared or
 destroyed between the two periods? The large yellow square is 30 m around it; each chip is {chip_m} m wide.
-dNDVI chip: red = NDVI dropped, white = no change, green = NDVI rose, grey = no data.
+True colour (red/green/blue) and false colour (SWIR2/NIR/red: healthy forest green, bare soil or burn
+magenta-brown) for both dates, with the same stretch for both dates; grey = no data.
 Choices are kept in this browser (localStorage) until you export.</div>
 </header>
 <table>
-<tr><th>Point</th><th>Before</th><th>After</th><th>dNDVI</th><th>Label</th></tr>
+<tr><th>Point</th><th>Before</th><th>After</th><th>Before (false colour)</th><th>After (false colour)</th>
+<th>Label</th></tr>
 {rows}
 </table>
 <script>
@@ -197,7 +199,8 @@ render();
 """
 
 
-def build_html(aoi: str, before: str, after: str, points: list[dict], chips: dict[str, dict], sheet_id: str) -> str:
+def build_html(aoi: str, before: str, after: str, points: list[dict], chips: dict[str, dict], sheet_id: str,
+               chip_m: float = config.LABEL_CHIP_M) -> str:
     rows = []
     for p in points:
         c = chips[p["id"]]
@@ -206,10 +209,11 @@ def build_html(aoi: str, before: str, after: str, points: list[dict], chips: dic
         rows.append(
             f'<tr id="row-{p["id"]}"><td class="meta"><b>{p["id"]}</b><br>{p["lat"]:.5f} N<br>{p["lon"]:.5f} E</td>'
             f'<td><img src="{c["before"]}" alt="before"></td><td><img src="{c["after"]}" alt="after"></td>'
-            f'<td><img src="{c["dndvi"]}" alt="dNDVI"></td><td>{buttons}</td></tr>')
+            f'<td><img src="{c["before_fc"]}" alt="before, false colour"></td>'
+            f'<td><img src="{c["after_fc"]}" alt="after, false colour"></td><td>{buttons}</td></tr>')
     pts_js = json.dumps([{"id": p["id"], "lon": p["lon"], "lat": p["lat"]} for p in points])
     return HTML_TEMPLATE.format(aoi=html.escape(aoi), before=html.escape(before), after=html.escape(after),
-                                n=len(points), chip_m=config.LABEL_CHIP_M, rows="\n".join(rows),
+                                n=len(points), chip_m=f"{chip_m:g}", rows="\n".join(rows),
                                 aoi_js=json.dumps(aoi), points_js=pts_js, sheet_id_js=json.dumps(sheet_id))
 
 
@@ -252,13 +256,17 @@ def make_sheet(aoi: Path, before: str, after: str, n: int = config.LABEL_SHEET_N
         chips[pid] = {
             "before": _png(rgb_chip(comp_b, names, limits, r, c, half), scale),
             "after": _png(rgb_chip(comp_a, names, limits, r, c, half), scale),
-            "dndvi": _png(dndvi_chip(dndvi, r, c, half), scale),
+            "before_fc": _png(rgb_chip(comp_b, names, limits, r, c, half, FALSE_COLOUR), scale),
+            "after_fc": _png(rgb_chip(comp_a, names, limits, r, c, half, FALSE_COLOUR), scale),
         }
     name = aoi.stem
     out_dir = out_root / name
     out_dir.mkdir(parents=True, exist_ok=True)
     created = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    sheet_id = f"{seed}_{n}_{before}_{after}"
+    # The browser keeps choices under this id: it changes whenever the points change,
+    # so labels of an older sheet are never shown next to new locations.
+    where = json.dumps([[p["id"], p["lon"], p["lat"]] for p in points])
+    sheet_id = f"{seed}_{n}_{before}_{after}_" + hashlib.sha256(where.encode()).hexdigest()[:16]
     meta = {
         "aoi": name, "period_before": before, "period_after": after, "created_utc": created, "seed": seed,
         "runs": {m: str(p.name) for m, p in runs.items()},
@@ -273,7 +281,8 @@ def make_sheet(aoi: Path, before: str, after: str, n: int = config.LABEL_SHEET_N
     }
     (out_dir / f"points_{name}.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     sheet = out_dir / f"label_sheet_{name}.html"
-    sheet.write_text(build_html(name, before, after, points, chips, sheet_id), encoding="utf-8")
+    chip_m = (2 * half + 1) * config.PIXEL_SIZE_M
+    sheet.write_text(build_html(name, before, after, points, chips, sheet_id, chip_m), encoding="utf-8")
     return {"sheet": sheet, "points": out_dir / f"points_{name}.json", "allocation": alloc, "stratum_pixels": sizes}
 
 

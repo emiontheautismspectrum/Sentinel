@@ -3,7 +3,10 @@
 import numpy as np
 import pytest
 
-from validation.reference_points import estimate, read_labels
+NL = chr(10)
+
+from pipeline.errors import PipelineError
+from validation.reference_points import assess, estimate, read_labels
 
 
 def _points(stratum, n, n_ref_loss, pred_thr, pred_rf, start=0):
@@ -52,3 +55,47 @@ def test_unsure_and_empty_are_excluded_and_counted(tmp_path):
 
     with pytest.raises(PipelineError, match="unknown label"):
         read_labels(csv)
+
+
+def test_stratum_without_labelled_points_is_refused():
+    # All "predicted_no_loss" points unsure: that stratum would silently drop out and
+    # recall would look perfect. The estimate must refuse instead.
+    p1, l1 = _points("predicted_loss", 10, 10, True, True)
+    p0, l0 = _points("predicted_no_loss", 10, 0, False, False, start=10)
+    l0 = {k: "unsure" for k in l0}
+    with pytest.raises(PipelineError, match="fewer than 2"):
+        estimate(p1 + p0, {**l1, **l0}, {"predicted_loss": 100, "predicted_no_loss": 100000})
+
+
+def test_paired_f1_difference():
+    # rf maps loss on the 8 reference-loss points only, threshold on all 10 points of the
+    # stratum: rf is clearly better on the same points.
+    pts = [{"id": f"P{i:03d}", "stratum": "predicted_loss", "pred_threshold": True, "pred_rf": i < 8}
+           for i in range(10)]
+    pts += [{"id": f"P{i:03d}", "stratum": "predicted_no_loss", "pred_threshold": False, "pred_rf": False}
+            for i in range(10, 20)]
+    labels = {p["id"]: ("loss" if int(p["id"][1:]) < 8 else "no_loss") for p in pts}
+    res = estimate(pts, labels, {"predicted_loss": 100, "predicted_no_loss": 900}, bootstrap=500)
+    d = res["delta_f1_rf_minus_threshold"]
+    assert d["estimate"] == pytest.approx(res["models"]["rf"]["f1"] - res["models"]["threshold"]["f1"], abs=1e-4)
+    assert d["ci"][0] <= d["estimate"] <= d["ci"][1]
+    assert d["estimate"] > 0
+
+
+def test_labels_of_another_sheet_version_are_refused(tmp_path):
+    p1, l1 = _points("predicted_loss", 2, 1, True, True)
+    p0, l0 = _points("predicted_no_loss", 2, 0, False, False, start=2)
+    pts = [{**p, "lon": 70.0 + i / 100, "lat": 40.0} for i, p in enumerate(p1 + p0)]
+    meta = {"aoi": "uz_fake", "period_before": "a", "period_after": "b", "models": {}, "points": pts,
+            "stratum_pixels": {"predicted_loss": 10, "predicted_no_loss": 100}}
+    import json
+
+    (tmp_path / "points.json").write_text(json.dumps(meta), encoding="utf-8")
+    rows = [f"{p['id']},{p['lon']},{p['lat']},{l}" for p, l in zip(pts, ["loss", "no_loss", "no_loss", "no_loss"])]
+    good = tmp_path / "good.csv"
+    good.write_text(NL.join(["point_id,lon,lat,label", *rows, ""]), encoding="utf-8")
+    assert assess(tmp_path / "points.json", good)["points_used"] == 4
+    moved = tmp_path / "moved.csv"
+    moved.write_text(NL.join(["point_id,lon,lat,label", *rows, ""]).replace("70.0,", "70.5,"), encoding="utf-8")
+    with pytest.raises(PipelineError, match="another version of the sheet"):
+        assess(tmp_path / "points.json", moved)

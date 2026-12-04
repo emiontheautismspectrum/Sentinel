@@ -2,8 +2,9 @@
 
     python -m training.report
 
-Everything between the STAGE2 markers is generated from files, nothing is typed
-by hand:
+Everything between the STAGE2 markers is generated from the files below; the only
+fixed text is explanation (method notes, limitations, the ca_kazakhstan_1 note,
+whose spectral figures were measured once from that AOI's composites):
 - data/ukraine/manifest_*.json, data/training/pixels_*.json, label_check_*.json,
   scaling_check.json, eval_l3.json (Level 3);
 - ml/artifacts/<rf version>.json (threshold, val metrics, feature importances);
@@ -129,9 +130,11 @@ def section_scaling() -> str:
     out.append(_table(("Source", "B04 p5 / median / p95", "B08 p5 / median / p95", "NDVI p5 / median / p95",
                        "Pixels"), rows))
     idx = sc["dataset_index_channels_vs_recomputed"]
-    out += ["", f"Verdict: **{sc['verdict']}**. Both sources are surface reflectance 0..1 (a DN or percent "
-            "scale would differ by x100 or more, a missed BOA offset by about 0.1 in B04). The remaining "
-            "differences are regional and seasonal, not scaling. The dataset's own index channels differ from "
+    same = sc["verdict"].startswith("same scale")
+    out += ["", f"Verdict: **{sc['verdict']}**. " + (
+            "Both sources are surface reflectance 0..1 (a DN or percent scale would differ by x100 or more, a "
+            "missed BOA offset by about 0.1 in B04). The remaining differences are regional and seasonal, not "
+            "scaling. " if same else "") + "The dataset's own index channels differ from "
             "indices recomputed from its bands (max abs difference NDVI "
             f"{_f(idx['NDVI']['max_abs_diff'])}, NBR {_f(idx['NBR']['max_abs_diff'])}, NDMI "
             f"{_f(idx['NDMI']['max_abs_diff'])}; median {_f(idx['NDVI']['median_abs_diff'], 4)}, "
@@ -166,12 +169,27 @@ def l2_results(rf_version: str) -> dict[str, list[tuple[str, dict]]]:
         for m in MODELS:
             met = _load(config.RESULTS_DIR / run_id(aoi.stem, m) / "metrics.json")
             if met and met.get("confusion_matrix") and "tolerant" in met:
-                if m == "rf" and met["model"]["version"] != rf_version:
-                    continue
-                res[m].append((aoi.stem, {"strict": {"confusion_matrix": met["confusion_matrix"],
-                                                     **{k: met[k] for k in ("precision", "recall", "f1", "iou")}},
-                                          "tolerant": met["tolerant"], "objects": met["objects"], "raw": met}))
+                if m == "rf" and (met["model"]["version"] != rf_version or
+                                  met["model"].get("params", {}).get("model_sha256") != _rf_sha(rf_version)):
+                    continue  # a run of another or an older (retrained) model
+                one = {"strict": {"confusion_matrix": met["confusion_matrix"],
+                                  **{k: met[k] for k in ("precision", "recall", "f1", "iou")}},
+                       "tolerant": met["tolerant"], "objects": met["objects"]}
+                # Scores recomputed from the stored counts, so every row uses the current formulas.
+                res[m].append((aoi.stem, {**sum_counts([one]), "raw": met}))
     return res
+
+
+def _rf_sha(rf_version: str) -> str | None:
+    from pipeline.models.rf import artifact_paths, model_sha256
+
+    path = artifact_paths(rf_version)[0]
+    return model_sha256(path) if path.exists() else None
+
+
+def _mean(vals: list) -> float | None:
+    vals = [v for v in vals if v is not None]
+    return round(sum(vals) / len(vals), 4) if vals else None
 
 
 def section_l2(rf_version: str) -> tuple[str, bool | None]:
@@ -193,15 +211,35 @@ def section_l2(rf_version: str) -> tuple[str, bool | None]:
     pooled = {m: sum_counts([r for _, r in res[m]]) for m in MODELS if res[m]}
     for m, p in pooled.items():
         rows.append(["**all AOIs pooled**", "", "", "", "", *_metric_row(m, p)])
+    macro = {m: {k: _mean([r[k]["f1"] for _, r in res[m]]) for k in ("strict", "tolerant")} for m in MODELS if res[m]}
     out.append(_table(("AOI", "Before", "After", "Hansen loss, ha", "Predicted loss, ha") + HEAD, rows))
     out += ["", "Pixel metrics inside the domain AOI & WorldCover 2021 tree cover & model decidable, after the "
             f"{config.MIN_PATCH_HA} ha patch filter; Hansen label = loss years from the midpoint year of 'before' to "
             f"the midpoint year of 'after'; tolerance {config.TOLERANCE_M:g} m. Pooled = counts summed over AOIs. "
             "Source: `data/results/<aoi>__<model>/metrics.json`."]
+    if macro:
+        out += ["", "Mean over AOIs (each AOI counts once; the pooled row is dominated by the AOIs with the most "
+                "Hansen loss): " + "; ".join(f"{m} F1 strict {_f(v['strict'])}, tolerant {_f(v['tolerant'])}"
+                                             for m, v in macro.items()) + "."]
+    kz1 = [r for a, r in res["threshold"] if a == "ca_kazakhstan_1"]
+    if kz1:
+        ha = kz1[0]["raw"]["loss_area_ha"]["hansen_in_domain"]
+        out += ["", f"Note on `ca_kazakhstan_1`: the Hansen 2023 loss ({ha:.0f} ha in the domain) is not visible in "
+                "the summer composites (forest NDVI 0.83 before and 0.82 after, median dNBR +0.04 inside the Hansen "
+                "loss), so neither model can find it from these images. Possible explanations: the loss "
+                "happened outside what the summer windows capture (for example a late-season surface fire whose "
+                "ground layer is green again by summer 2024), or it is a Hansen commission error. The periods were not changed to chase it; the AOI stays in the table as chosen."]
     if pooled:
         out += ["", _cm_rows(list(pooled.items()))]
     both = len(res["threshold"]) == len(res["rf"]) == len(level2_aois()) and pooled
-    better = _better(pooled["rf"], pooled["threshold"]) if both else None
+    better = None
+    if both:
+        # Better = higher on the pooled counts AND on the per-AOI mean, for strict and tolerant F1.
+        b_pooled = _better(pooled["rf"], pooled["threshold"])
+        mr, mt = macro["rf"], macro["threshold"]
+        b_macro = None if None in (mr["strict"], mt["strict"], mr["tolerant"], mt["tolerant"]) else (
+            mr["strict"] > mt["strict"] and mr["tolerant"] > mt["tolerant"])
+        better = None if b_pooled is None or b_macro is None else (b_pooled and b_macro)
     return "\n".join(out), better
 
 
@@ -223,13 +261,18 @@ def section_l1() -> tuple[str, bool | None]:
                          f"{_f(r['f1'])} [{', '.join(map(_f, r['f1_ci'] or []))}]",
                          f"{ref['points_used']} used, {ref['excluded_unsure']} unsure, "
                          f"{ref['excluded_unlabelled']} unlabelled"])
-        a, b = ref["models"]["rf"]["f1"], ref["models"]["threshold"]["f1"]
-        verdicts.append(None if a is None or b is None else a > b)
+        d = ref.get("delta_f1_rf_minus_threshold") or {}
+        ci = d.get("ci")
+        # Better only when the paired 95 % interval of F1(rf) - F1(threshold) is above 0.
+        verdicts.append(None if not ci else ci[0] > 0)
+        rows.append([f"`{aoi}`", "rf - threshold", "", "", f"{_f(d.get('estimate'))} [{', '.join(map(_f, ci or []))}]",
+                     "paired bootstrap"])
     if rows:
         out.append(_table(("AOI", "Model", "Precision [95% CI]", "Recall [95% CI]", "F1 [95% CI]", "Points"), rows))
         out += ["", "Design-based estimates with stratum weights (Stehman 2014; Olofsson et al. 2014), strata = "
                 "union of both models' predicted loss vs the rest of the forest domain; F1 interval from a "
-                "stratified bootstrap. Source: `data/label_sheets/<aoi>/reference_<aoi>.json`."]
+                "stratified bootstrap; the F1 difference has a paired bootstrap interval, and RF counts as better only "
+                "when that interval is above 0. Source: `data/label_sheets/<aoi>/reference_<aoi>.json`."]
     if pending:
         out += ([""] if rows else []) + [f"- {p}" for p in pending]
     better = None if pending or not verdicts or None in verdicts else all(verdicts)
@@ -253,17 +296,20 @@ def section_verdict(l3, l2, l1) -> str:
 
     default = "rf" if (l2 is True and l1 is True) else "threshold"
     lines = ["### Which model is the default", "",
-             "RF compared with the threshold (better = higher strict and higher tolerant F1; on Level 1 higher F1):",
+             "RF compared with the threshold (better = higher strict and higher tolerant F1; on Level 2 both "
+             "pooled and as the mean over AOIs; on Level 1 the paired 95 % interval of the F1 difference above 0):",
              "",
              f"- Level 3 (Ukraine test split): **{word(l3)}**",
-             f"- Level 2 (Central Asia, pooled): **{word(l2)}**",
+             f"- Level 2 (Central Asia): **{word(l2)}**",
              f"- Level 1 (Uzbekistan reference points): **{word(l1)}**",
              "",
-             f"Default model: **{default}** (`config.MODEL_DEFAULT = {config.MODEL_DEFAULT!r}`). The rule fixed before "
-             "any evaluation: RF becomes the default only if it beats the threshold on Level 1 and Level 2. "]
+             f"Default model: **{default}** (`config.MODEL_DEFAULT = {config.MODEL_DEFAULT!r}`). The rule, fixed before "
+             "any RF result on Level 1 or Level 2 existed: RF becomes the default only if it beats the threshold on Level 1 and Level 2. "]
     if default == "threshold":
-        lines[-1] += ("RF has not met it, so the threshold stays the default. Nothing was tuned on the evaluation "
-                      "AOIs or the test split to change this.")
+        lines[-1] += ("Level 1 or Level 2 is still missing, so the threshold stays the default for now."
+                      if None in (l1, l2) else "RF has not met it, so the threshold stays the default.")
+        lines[-1] += (" The RF threshold was chosen on the Ukrainian validation split only; the evaluation AOIs "
+                      "and the test split were used for nothing but these tables.")
     if default != config.MODEL_DEFAULT:
         lines += ["", f"Note: the results say `{default}`, but config.MODEL_DEFAULT is still "
                       f"`{config.MODEL_DEFAULT}`; change it in a separate, reviewed commit."]
@@ -286,9 +332,8 @@ LIMITATIONS = """### Limitations of the stage 2 comparison
   reference; Level 1 points check what the image shows instead.
 - **Different forest masks.** Ukraine: Hansen treecover2000 >= 30 % without earlier loss; Central Asia and
   Uzbekistan: WorldCover 2021 tree cover, which includes open woodland and orchards.
-- **Small samples.** Level 2 has four AOIs in two countries (none in Tajikistan); Level 1 has about 100 points
-  per AOI, so its confidence intervals are wide and a difference between the models inside them is not
-  evidence that one is better."""
+- **Small samples.** {samples} Level 1 confidence intervals are wide; a difference between the models inside
+  them is not evidence that one is better."""
 
 
 def train_coverage() -> str:
@@ -300,9 +345,28 @@ def train_coverage() -> str:
 
     with meta.open(encoding="utf-8") as f:
         total = sum(1 for r in csv.DictReader(f) if r["split"] == "train" and r["sample_id"].endswith(config.UKR_PERIOD))
-    return (f"Train labels are reachable (loose files) for {man['n_candidates']:,} of {total:,} train tiles; tile ids "
-            "are ordered by region and the missing ones are mostly the highest ids, so part of the regions at the "
-            "end of the id range is missing from training.")
+    bins = man.get("tiles_per_bin", {})
+    empty = [b for b, n in bins.items() if not n]
+    spec = man.get("id_bins", {})
+    return (f"Train labels are reachable (loose files of an earlier upload) for {man['n_candidates']:,} of "
+            f"{total:,} train tiles. The {man['n_selected']} training tiles come from {len(bins) - len(empty)} of "
+            f"{spec.get('n', '?')} equal-width tile-id bins (ids {spec.get('lo')}..{spec.get('hi')}; the dataset "
+            "orders ids by region), per bin: " + ", ".join(f"{b}: {n}" for b, n in bins.items()) +
+            ". Bins without reachable labels are not represented.")
+
+
+def sample_sizes() -> str:
+    from .run_aois import level2_aois
+
+    aois = level2_aois()
+    countries = sorted({a.stem.split("_")[1].capitalize() for a, _, _ in aois})
+    l1 = []
+    for aoi in config.LEVEL1_AOIS:
+        pts = _load(config.LABEL_SHEET_DIR / aoi / f"points_{aoi}.json")
+        if pts:
+            l1.append(f"{len(pts['points'])} points in `{aoi}`")
+    return (f"Level 2 has {len(aois)} AOIs in {len(countries)} countries ({', '.join(countries)}; none in "
+            "Tajikistan, see HOLDOUT.md). Level 1 has " + (", ".join(l1) if l1 else "no sheets yet") + ".")
 
 
 def render(rf_version: str = config.RF_VERSION) -> str:
@@ -313,7 +377,7 @@ def render(rf_version: str = config.RF_VERSION) -> str:
     l2_txt, l2 = section_l2(rf_version)
     l1_txt, l1 = section_l1()
     parts = [section_verdict(l3, l2, l1), section_data(rf_meta), section_scaling(), l3_txt, l2_txt, l1_txt,
-             section_importances(rf_meta), LIMITATIONS.format(train_coverage=train_coverage())]
+             section_importances(rf_meta), LIMITATIONS.format(train_coverage=train_coverage(), samples=sample_sizes())]
     return "\n\n".join(parts)
 
 

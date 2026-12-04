@@ -18,9 +18,13 @@ strata and map classes coincide:
 
 95 % confidence intervals: R +- 1.96 sqrt(V) for precision and recall (clipped
 to 0..1); F1 = 2PR/(P+R) with a percentile interval from a stratified bootstrap
-(config.RANDOM_SEED, 2000 resamples). Points labelled "unsure" or left empty are
-excluded and counted; the remaining points of a stratum are treated as a simple
-random sample of it.
+(config.RANDOM_SEED, 2000 resamples). The F1 difference rf - threshold gets a
+paired bootstrap interval (both models scored on the same resampled points); a
+model counts as better on this level only when that interval excludes 0.
+Points labelled "unsure" or left empty are excluded and counted; the remaining
+points of a stratum are treated as a simple random sample of it. Every stratum
+with pixels must keep at least 2 used points, or the estimate is refused (a
+stratum without points would silently drop out of the totals).
 """
 
 from __future__ import annotations
@@ -96,6 +100,10 @@ def estimate(points: list[dict], labels: dict[str, str], N: dict[str, int], leve
     strata = sorted(N)
     by_h = {h: [p for p in used if p["stratum"] == h] for h in strata}
     y = {h: np.array([labels[p["id"]] == "loss" for p in by_h[h]], float) for h in strata}
+    short = {h: len(by_h[h]) for h in strata if N[h] > 0 and len(by_h[h]) < 2}
+    if used and short:
+        raise PipelineError(f"strata with fewer than 2 labelled loss/no_loss points: {short}; label more points "
+                            "(an empty stratum would drop out of the estimate)")
     out = {
         "points_total": len(points), "points_used": len(used), "excluded_unsure": excluded_unsure,
         "excluded_unlabelled": missing, "stratum_pixels": N,
@@ -110,23 +118,26 @@ def estimate(points: list[dict], labels: dict[str, str], N: dict[str, int], leve
     share, share_var = _ratio_estimate(y, ones, N)
     out["reference_loss_share"] = {"estimate": None if share is None else round(share, 4), "ci": _ci(share, share_var, z)}
     rng = np.random.default_rng(seed)
+    q = [100 * (0.5 - level / 2), 100 * (0.5 + level / 2)]
+    # One set of resamples for both models: the F1 difference is a paired comparison.
+    resamples = [{h: rng.integers(0, len(by_h[h]), len(by_h[h])) for h in strata} for _ in range(bootstrap)]
+    boot_by_model: dict[str, list[float | None]] = {}
     for model, key in MODELS.items():
         m = {h: np.array([p[key] for p in by_h[h]], float) for h in strata}
         my = {h: m[h] * y[h] for h in strata}
         p_est, p_var = _ratio_estimate(my, m, N)
         r_est, r_var = _ratio_estimate(my, y, N)
         f1 = _f1(p_est, r_est)
-        boot = []
-        for _ in range(bootstrap):
-            idx = {h: rng.integers(0, len(by_h[h]), len(by_h[h])) for h in strata}
+        boot_all = []
+        for idx in resamples:
             bp, _ = _ratio_estimate({h: my[h][idx[h]] for h in strata}, {h: m[h][idx[h]] for h in strata}, N)
             br, _ = _ratio_estimate({h: my[h][idx[h]] for h in strata}, {h: y[h][idx[h]] for h in strata}, N)
-            bf = _f1(bp, br)
-            if bf is not None:
-                boot.append(bf)
+            boot_all.append(_f1(bp, br))
+        boot_by_model[model] = boot_all
+        boot = [b for b in boot_all if b is not None]
         f1_ci = None
         if f1 is not None and boot:
-            lo, hi = np.percentile(boot, [100 * (0.5 - level / 2), 100 * (0.5 + level / 2)])
+            lo, hi = np.percentile(boot, q)
             f1_ci = [round(float(lo), 4), round(float(hi), 4)]
         out["models"][model] = {
             "precision": None if p_est is None else round(p_est, 4), "precision_ci": _ci(p_est, p_var, z),
@@ -134,6 +145,13 @@ def estimate(points: list[dict], labels: dict[str, str], N: dict[str, int], leve
             "f1": None if f1 is None else round(f1, 4), "f1_ci": f1_ci,
             "mapped_loss_points": int(sum(m[h].sum() for h in strata)),
         }
+    a, b = out["models"]["rf"]["f1"], out["models"]["threshold"]["f1"]
+    diffs = [x - y_ for x, y_ in zip(boot_by_model["rf"], boot_by_model["threshold"]) if x is not None and y_ is not None]
+    delta = {"estimate": None if a is None or b is None else round(a - b, 4), "ci": None, "resamples_used": len(diffs)}
+    if delta["estimate"] is not None and diffs:
+        lo, hi = np.percentile(diffs, q)
+        delta["ci"] = [round(float(lo), 4), round(float(hi), 4)]
+    out["delta_f1_rf_minus_threshold"] = delta
     return out
 
 
@@ -143,6 +161,19 @@ def assess(points_path: Path, labels_path: Path) -> dict:
     unknown = set(labels) - {p["id"] for p in meta["points"]}
     if unknown:
         raise PipelineError(f"{labels_path.name} has point ids not in {points_path.name}: {sorted(unknown)[:5]}")
+    # The CSV must belong to this very sheet: a sheet regenerated with other points
+    # reuses the ids P001.., so the coordinates are compared as well.
+    where = {p["id"]: (p["lon"], p["lat"]) for p in meta["points"]}
+    with labels_path.open(encoding="utf-8-sig", newline="") as f:
+        for r in csv.DictReader(f):
+            pid = r["point_id"].strip()
+            try:
+                lon, lat = float(r["lon"]), float(r["lat"])
+            except (KeyError, TypeError, ValueError):
+                raise PipelineError(f"{labels_path.name}: point {pid} has no lon/lat") from None
+            if abs(lon - where[pid][0]) > 1e-6 or abs(lat - where[pid][1]) > 1e-6:
+                raise PipelineError(f"{labels_path.name}: point {pid} is at {lon}, {lat} but {points_path.name} has "
+                                    f"{where[pid]}; the labels belong to another version of the sheet")
     res = estimate(meta["points"], labels, meta["stratum_pixels"])
     res.update({"aoi": meta["aoi"], "period_before": meta["period_before"], "period_after": meta["period_after"],
                 "model_versions": meta["models"], "labels_csv": labels_path.name,
@@ -167,6 +198,9 @@ def main(argv: list[str] | None = None) -> int:
     for m, r in res["models"].items():
         print(f"  {m:9s} precision {r['precision']} {r['precision_ci']}  recall {r['recall']} {r['recall_ci']}  "
               f"F1 {r['f1']} {r['f1_ci']}")
+    d = res.get("delta_f1_rf_minus_threshold")
+    if d:
+        print(f"  F1 rf - threshold {d['estimate']} {d['ci']} (paired bootstrap)")
     return 0
 
 

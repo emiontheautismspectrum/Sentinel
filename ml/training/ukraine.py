@@ -79,7 +79,8 @@ def read_bands(path: Path) -> dict[str, np.ndarray]:
     with rasterio.open(path) as src:
         if src.count < len(config.UKR_BANDS):
             raise PipelineError(f"{path.name}: {src.count} bands, expected at least {len(config.UKR_BANDS)}")
-        data = src.read(list(range(1, len(config.UKR_BANDS) + 1))).astype(np.float32)
+        # Declared nodata becomes NaN, so fill values never reach the features.
+        data = src.read(list(range(1, len(config.UKR_BANDS) + 1)), masked=True).astype(np.float32).filled(np.nan)
     return {config.UKR_TO_PIPELINE_BAND[b]: data[i] for i, b in enumerate(config.UKR_BANDS)}
 
 

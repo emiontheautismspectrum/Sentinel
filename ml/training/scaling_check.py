@@ -72,9 +72,22 @@ def dataset_values(split: str = "val", root: Path = config.UKR_DIR) -> tuple[dic
     return _stats({k: np.concatenate(v) for k, v in vals.items()}), idx
 
 
-def cdse_values(run: str, results: Path = config.RESULTS_DIR) -> dict | None:
-    d = results / run
-    if not (d / "composite_before.tif").exists():
+def find_run(aoi: str, results: Path = config.RESULTS_DIR) -> Path | None:
+    """Latest CDSE run of an AOI (by result.json, not by folder name)."""
+    found = []
+    for d in results.iterdir() if results.exists() else []:
+        rj = d / "result.json"
+        if not rj.exists() or not (d / "composite_before.tif").exists():
+            continue
+        r = json.loads(rj.read_text(encoding="utf-8"))
+        if r.get("aoi_id") == aoi and r.get("model", {}).get("params", {}).get("source") == "copernicus":
+            found.append((rj.stat().st_mtime, d))
+    return max(found)[1] if found else None
+
+
+def cdse_values(aoi: str, results: Path = config.RESULTS_DIR) -> dict | None:
+    d = find_run(aoi, results)
+    if d is None:
         return None
     with rasterio.open(d / "composite_before.tif") as src:
         names = list(src.descriptions)
@@ -82,13 +95,15 @@ def cdse_values(run: str, results: Path = config.RESULTS_DIR) -> dict | None:
     with rasterio.open(d / "forest_before.tif") as src:
         m = src.read(1).astype(bool)
     period = json.loads((d / "result.json").read_text(encoding="utf-8"))["period_before"]
-    return {"period_before": period, **_stats({"B04": bands["B04"][m], "B08": bands["B08"][m],
+    return {"run": d.name, "period_before": period, **_stats({"B04": bands["B04"][m], "B08": bands["B08"][m],
                                                "NDVI": normalized_difference(bands["B08"], bands["B04"])[m]})}
 
 
 def verdict(ds: dict, cdse: dict) -> str:
     """Same scale if every median ratio is within 0.33..3 (a DN/percent mismatch is x100+)
     and the B04 medians differ by less than the 0.1 BOA offset."""
+    if not cdse:
+        return "not checked (no CDSE composite found)"
     ok = True
     for run, c in cdse.items():
         for k in ("B04", "B08"):

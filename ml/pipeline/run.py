@@ -387,6 +387,8 @@ def _run_steps(args, aoi, aoi_mask, before_p, after_p, run_id: str, out_dir: Pat
             metrics = evaluate(
                 patches.mask, model.loss, label, forest, aoi_mask, model.decidable, aoi.grid,
                 labels_available=coverage != "none",
+                decidable_description=("all RF features valid in both periods" if args.model == "rf"
+                                       else "NDVI valid in both periods"),
             )
             if coverage != "none":
                 from .metrics import objects, tolerant

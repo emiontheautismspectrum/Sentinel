@@ -32,6 +32,8 @@ from pipeline.features import FEATURE_NAMES, FEATURE_SET, check_feature_names
 from pipeline.models.rf import artifact_paths, predict_proba
 from pipeline.validation import scores
 
+from .leakage import LeakageError
+
 log = logging.getLogger("training.train")
 
 
@@ -40,10 +42,12 @@ def _load(split: str, data_dir: Path) -> tuple[np.ndarray, np.ndarray, dict]:
     if not pq.exists() or not js.exists():
         raise PipelineError(f"{pq} not found; run `python -m training.sample --split {split}` first")
     info = json.loads(js.read_text(encoding="utf-8"))
-    assert info["split"] == split, f"{js.name} holds split {info['split']}"
+    if info["split"] != split:
+        raise LeakageError(f"{js.name} holds split {info['split']}")
     check_feature_names(info["features"], js.name)
     df = pd.read_parquet(pq)
-    assert not df["tile"].astype(str).str.contains("_TEST_").any(), f"test tiles found in {pq.name}"
+    if df["tile"].astype(str).str.contains("_TEST_").any():
+        raise LeakageError(f"test tiles found in {pq.name}")
     return df[FEATURE_NAMES].to_numpy(np.float32), df["label"].to_numpy().astype(bool), info
 
 
