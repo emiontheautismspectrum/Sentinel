@@ -107,7 +107,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="accept an AOI centroid outside lat 30..50 / lon 50..90 (otherwise refused as likely swapped coordinates)",
     )
     p.add_argument("--update-docs", action="store_true", help="with --evaluate: refresh the table in docs/validation.md")
-    p.add_argument("--threshold", type=float, default=config.DNDVI_THRESHOLD, help="dNDVI loss threshold")
+    p.add_argument(
+        "--model", choices=config.MODEL_CHOICES, default=config.MODEL_DEFAULT,
+        help=f"threshold = dNDVI baseline; rf = Random Forest from ml/artifacts (default {config.MODEL_DEFAULT})",
+    )
+    p.add_argument("--rf-version", default=config.RF_VERSION, help="with --model rf: model file ml/artifacts/<version>")
+    p.add_argument("--threshold", type=float, default=config.DNDVI_THRESHOLD, help="dNDVI loss threshold (threshold model)")
     p.add_argument("--min-area-ha", type=float, default=config.MIN_PATCH_HA, help="drop patches smaller than this")
     p.add_argument("--run-id", default=None, help="output folder name, letters/digits/_/- (default: <aoi>_<UTC time>)")
     p.add_argument("--overwrite", action="store_true", help="replace an existing output folder with the same run id")
@@ -121,6 +126,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     args = p.parse_args(argv)
     if args.non_interactive is None:
         args.non_interactive = not _stdin_is_tty()
+    if args.model != "threshold" and args.threshold != config.DNDVI_THRESHOLD:
+        p.error("--threshold applies only to --model threshold")
     if args.update_docs and not args.evaluate:
         p.error("--update-docs needs --evaluate")
     if args.run_id is not None and not _RUN_ID_RE.match(args.run_id):
@@ -276,13 +283,29 @@ def _run_steps(args, aoi, aoi_mask, before_p, after_p, run_id: str, out_dir: Pat
         forest = classes == config.WORLDCOVER_TREE_CLASS
         write_geotiff(out_dir / "forest_before.tif", [forest & aoi_mask], aoi.grid, names=["forest_before"])
 
-    with step("threshold model"):
-        model = detect_loss(idx["before"]["NDVI"], idx["after"]["NDVI"], forest, aoi_mask, args.threshold)
-        write_geotiff(out_dir / "dndvi.tif", [model.dndvi], aoi.grid, names=["dNDVI"], nodata=float("nan"))
+    with step(f"{args.model} model"):
+        baseline = detect_loss(idx["before"]["NDVI"], idx["after"]["NDVI"], forest, aoi_mask, args.threshold)
+        write_geotiff(out_dir / "dndvi.tif", [baseline.dndvi], aoi.grid, names=["dNDVI"], nodata=float("nan"))
+        if args.model == "rf":
+            from .models.rf import detect_loss as detect_loss_rf
+            from .models.rf import load_model
+
+            model = detect_loss_rf(
+                load_model(args.rf_version), composites["before"].bands, composites["after"].bands, forest, aoi_mask
+            )
+            write_geotiff(out_dir / "loss_probability.tif", [model.prob], aoi.grid, names=["p_loss"],
+                          nodata=float("nan"))
+        else:
+            model = baseline
 
     with step("vectorize + area"):
         patches = polygonize(model.loss, aoi.grid, args.min_area_ha)
         fc = to_feature_collection(patches, aoi.grid)
+        if args.model == "rf":  # polygon confidence = mean predicted probability inside it
+            from .models.rf import patch_confidence
+
+            for feat, conf in zip(fc["features"], patch_confidence(model.prob, patches.mask, patches.polygons, aoi.grid)):
+                feat["properties"]["confidence"] = conf
         write_geotiff(out_dir / "loss_mask.tif", [patches.mask], aoi.grid, names=["loss"])
         (out_dir / "polygons.geojson").write_text(json.dumps(fc), encoding="utf-8")
     log.info("%d loss patches kept, %d below %.2f ha dropped", len(patches.polygons), patches.dropped, args.min_area_ha)
@@ -337,6 +360,12 @@ def _run_steps(args, aoi, aoi_mask, before_p, after_p, run_id: str, out_dir: Pat
                 patches.mask, model.loss, label, forest, aoi_mask, model.decidable, aoi.grid,
                 labels_available=coverage != "none",
             )
+            if coverage != "none":
+                from .metrics import objects, tolerant
+
+                domain = model.decidable & forest & aoi_mask
+                metrics["tolerant"] = tolerant(patches.mask, label, domain, aoi.grid.pixel_size)
+                metrics["objects"] = objects(patches.mask, label, domain, aoi.grid.pixel_size)
             ref_warnings = [coverage_msg] if coverage_msg else []
             tc = hansen.treecover2000 >= config.HANSEN_TREECOVER_MIN
             metrics = {
