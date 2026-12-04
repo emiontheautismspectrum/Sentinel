@@ -71,9 +71,9 @@ Pixel-level metrics (10 m pixels) inside the evaluation domain: AOI & WorldCover
 |---|---|---|---|---|
 | `uz_control_ugam` | stable-forest control | 958.5 | 313.1 | Ugam-Chatkal area, Tashkent Region; 4 x 4 km box (exact in UTM 42N) centred at 41.5800N 69.9150E with no Hansen loss 2001-2025. Open canopy: WorldCover tree cover is about three times the Hansen treecover2000 >= 30 % area. The densest loss-free 4 km window found in the Uzbek parts of Zaamin and Ugam-Chatkal (dense loss-free Zaamin windows lie in Tajikistan). |
 | `uz_demo_bostanliq` | demo candidate | 531.3 | 78.9 | Bostanliq area, Tashkent Region; Hansen maps loss in 2025, visible only from summer 2026 imagery. WorldCover maps far more tree cover than Hansen treecover2000 at >= 30 % canopy: mostly open or sparse tree cover. |
-| `uz_demo_namangan` | demo | 80.2 | 0.0 | Tree cover loss on the Syr Darya floodplain, Mingbulak District, Namangan Region; likely a plantation or orchard on the floodplain, not natural forest (Hansen treecover2000 is 0 here). Hansen maps the loss in 2024, and the clearing is visible in summer 2023 vs summer 2024 imagery. |
+| `uz_demo_namangan` | demo | 80.2 | 0.0 | Tree cover loss on the Syr Darya floodplain, Mingbulak District, Namangan Region; likely a plantation or orchard on the floodplain, not natural forest (Hansen treecover2000 below 30% everywhere, max 12%). Hansen maps the loss in 2024, and the clearing is visible in summer 2023 vs summer 2024 imagery. |
 | `uz_negative_syrdarya` | forest mask check | 2.6 | 501.8 | Irrigated fields near the Syr Darya, Syrdarya District, Sirdaryo Region; the forest mask excludes the fields, which is what this AOI checks. WorldCover 2021 maps almost no tree cover here while Hansen treecover2000 maps several hundred hectares at >= 30 % canopy; the products disagree, so this is not a forest control. |
-| `uz_test_zaamin` | test | 645.0 | 641.7 | Mountain forest, Zaamin District, Jizzakh Region; Hansen maps loss in 2022. WorldCover 2021 and Hansen treecover2000 (>= 30 %) agree on the forest extent. |
+| `uz_test_zaamin` | test | 645.0 | 641.7 | Mountain forest, Zaamin District, Jizzakh Region; Hansen maps loss in 2022. Forest area agrees between WorldCover 2021 and Hansen treecover2000 >= 30% (645 vs 642 ha), but the pixels only partly overlap (IoU 0.64). |
 
 Areas inside the AOI polygon on the 10 m grid. WorldCover tree = ESA WorldCover 2021 class 10 (the pipeline's forest mask); Hansen = treecover2000 >= 30 % canopy of trees taller than 5 m in 2000. A large gap between the two means open, young or planted tree cover, or that the products disagree.
 <!-- AOIS:END -->
@@ -89,7 +89,8 @@ Written by hand from the run outputs; the threshold stayed at the default -0.20.
   detected. 447 of the 498 false-positive pixels lie within 30 m of true positives:
   they are the edges of the same clearing, which Hansen (30 m) maps as smaller.
   Their median dNDVI is -0.35, so they are a real change, not noise.
-- **uz_test_zaamin** (mountain forest, Hansen loss 2022). Recall is 0.75 and
+- **uz_test_zaamin** (mountain forest, Hansen loss 2022; forest area agrees between
+  WorldCover 2021 and Hansen treecover2000 >= 30 %, 645 vs 642 ha, but pixel IoU is 0.64). Recall is 0.75 and
   precision 0.41. Hansen loss pixels have a median dNDVI of -0.30. Before the 0.5 ha
   filter, recall is 0.83.
 - **uz_demo_bostanliq**, summer 2024 vs summer 2025. Nothing was detected. The

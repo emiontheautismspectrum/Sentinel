@@ -6,7 +6,7 @@
       "properties": {
         "name": "uz_demo_namangan",
         "role": "demo",
-        "description": "Tree cover loss on the Syr Darya floodplain, Mingbulak District, Namangan Region; likely a plantation or orchard on the floodplain, not natural forest (Hansen treecover2000 is 0 here). Hansen maps the loss in 2024, and the clearing is visible in summer 2023 vs summer 2024 imagery.",
+        "description": "Tree cover loss on the Syr Darya floodplain, Mingbulak District, Namangan Region; likely a plantation or orchard on the floodplain, not natural forest (Hansen treecover2000 below 30% everywhere, max 12%). Hansen maps the loss in 2024, and the clearing is visible in summer 2023 vs summer 2024 imagery.",
         "source": "picked by hand from a Hansen GFC v1.13 scan (2023-2024 loss clusters in Uzbekistan)"
       },
       "geometry": {

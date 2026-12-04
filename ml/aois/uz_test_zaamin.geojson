@@ -3,7 +3,7 @@
   "properties": {
     "name": "uz_test_zaamin",
     "role": "test",
-    "description": "Mountain forest, Zaamin District, Jizzakh Region; Hansen maps loss in 2022. WorldCover 2021 and Hansen treecover2000 (>= 30 %) agree on the forest extent.",
+    "description": "Mountain forest, Zaamin District, Jizzakh Region; Hansen maps loss in 2022. Forest area agrees between WorldCover 2021 and Hansen treecover2000 >= 30% (645 vs 642 ha), but the pixels only partly overlap (IoU 0.64).",
     "source": "aoi-finder candidate loss_01"
   },
   "geometry": {
