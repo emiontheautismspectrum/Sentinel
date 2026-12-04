@@ -1,0 +1,80 @@
+import json
+
+import pytest
+
+from pipeline.aoi import load_aoi, utm_epsg
+from pipeline.errors import PipelineError
+from pipeline.period import Period, check_order, parse_period, season_warning
+from pipeline.reference import hansen, worldcover
+
+
+def _write(tmp_path, geometry, name="t.geojson", props=None):
+    p = tmp_path / name
+    p.write_text(json.dumps({"type": "Feature", "properties": props or {}, "geometry": geometry}))
+    return p
+
+
+def _square(lon, lat, d):
+    return {"type": "Polygon", "coordinates": [[[lon, lat], [lon + d, lat], [lon + d, lat + d], [lon, lat + d], [lon, lat]]]}
+
+
+def test_valid_aoi_uses_utm_and_snapped_grid(tmp_path):
+    aoi = load_aoi(_write(tmp_path, _square(69.9, 41.6, 0.02), props={"name": "demo"}))
+    assert aoi.name == "demo" and aoi.epsg == 32642
+    assert 2.5 < aoi.area_km2 < 4.5
+    left, bottom, right, top = aoi.grid.bounds
+    assert all(v % 10 == 0 for v in (left, bottom, right, top))
+    assert aoi.grid.width * 10 == pytest.approx(right - left)
+    assert aoi.mask().sum() * 100 / 1e6 == pytest.approx(aoi.area_km2, rel=0.02)
+
+
+@pytest.mark.parametrize(
+    "geometry,match",
+    [
+        (_square(69.0, 41.0, 0.2), "above the limit"),
+        ({"type": "Polygon", "coordinates": [[[69, 41], [69.01, 41.01], [69.01, 41], [69, 41.01], [69, 41]]]}, "invalid"),
+        ({"type": "MultiPolygon", "coordinates": [_square(69, 41, 0.01)["coordinates"], _square(69.1, 41, 0.01)["coordinates"]]}, "single polygon"),
+        ({"type": "Point", "coordinates": [69, 41]}, "Polygon"),
+    ],
+)
+def test_bad_aoi(tmp_path, geometry, match):
+    with pytest.raises(PipelineError, match=match):
+        load_aoi(_write(tmp_path, geometry))
+
+
+def test_missing_file(tmp_path):
+    with pytest.raises(PipelineError, match="not found"):
+        load_aoi(tmp_path / "nope.geojson")
+
+
+def test_utm_zones():
+    assert utm_epsg(69.3, 41.3) == 32642
+    assert utm_epsg(66.0, 39.0) == 32642
+    assert utm_epsg(65.9, 39.0) == 32641
+    assert utm_epsg(-70.0, -10.0) == 32719
+
+
+def test_periods_and_season_warning():
+    b, a = parse_period("2023-06-01/2023-08-31"), parse_period("2024-06-01/2024-08-31")
+    assert b.label == "2023-06-01/2023-08-31" and b.end_exclusive.isoformat() == "2023-09-01"
+    assert season_warning(b, a) is None
+    assert "different months" in season_warning(b, parse_period("2024-03-01/2024-05-31"))
+    check_order(b, a)
+    with pytest.raises(PipelineError):
+        check_order(a, b)
+    for bad in ("2023-06-01", "2023-06-01/2023-02-30", "2023-08-01/2023-06-01"):
+        with pytest.raises(PipelineError):
+            parse_period(bad)
+
+
+def test_reference_tiles_and_label_years():
+    assert worldcover.tiles_for_bounds(69.9, 41.5, 70.1, 41.6) == ["N39E069"]
+    assert worldcover.tiles_for_bounds(68.9, 41.9, 69.1, 42.1) == ["N39E066", "N39E069", "N42E066", "N42E069"]
+    assert hansen.tiles_for_bounds(69.9, 41.5, 70.1, 41.6) == ["50N_060E", "50N_070E"]
+    assert hansen.tiles_for_bounds(-60.5, -10.5, -60.2, -10.2) == ["10S_070W"]
+    b, a = parse_period("2023-06-01/2023-08-31"), parse_period("2024-06-01/2024-08-31")
+    assert hansen.label_years(b, a) == (2023, 2024)
+    import numpy as np
+
+    lossyear = np.array([0, 22, 23, 24, 25], np.uint8)
+    np.testing.assert_array_equal(hansen.loss_label(lossyear, 2023, 2024), [False, False, True, True, False])
