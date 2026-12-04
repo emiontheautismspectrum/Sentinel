@@ -221,6 +221,19 @@ def section_l2(rf_version: str) -> tuple[str, bool | None]:
         out += ["", "Mean over AOIs (each AOI counts once; the pooled row is dominated by the AOIs with the most "
                 "Hansen loss): " + "; ".join(f"{m} F1 strict {_f(v['strict'])}, tolerant {_f(v['tolerant'])}"
                                              for m, v in macro.items()) + "."]
+    per_aoi = []
+    for aoi, _, _ in level2_aois():
+        f = {m: next((r["strict"]["f1"] for a, r in res[m] if a == aoi.stem), None) for m in MODELS}
+        if None not in f.values():
+            per_aoi.append((aoi.stem, f["rf"] - f["threshold"]))
+    if per_aoi:
+        up = [a for a, d in per_aoi if d > 0]
+        down = [a for a, d in per_aoi if d < 0]
+        out += ["", f"Per AOI (strict F1): RF higher on {len(up)} of {len(per_aoi)} AOIs "
+                f"({', '.join(f'`{a}`' for a in up) or 'none'}), lower on {len(down)} "
+                f"({', '.join(f'`{a}`' for a in down) or 'none'}), equal on {len(per_aoi) - len(up) - len(down)}. "
+                "The Level 2 verdict below follows the rule fixed in advance (pooled and mean over AOIs); read it "
+                "together with this count."]
     kz1 = [r for a, r in res["threshold"] if a == "ca_kazakhstan_1"]
     if kz1:
         ha = kz1[0]["raw"]["loss_area_ha"]["hansen_in_domain"]
@@ -275,6 +288,21 @@ def section_l1() -> tuple[str, bool | None]:
                 "when that interval is above 0. Source: `data/label_sheets/<aoi>/reference_<aoi>.json`."]
     if pending:
         out += ([""] if rows else []) + [f"- {p}" for p in pending]
+    # Context only, not the Level 1 verdict: the same runs scored against Hansen.
+    hrows = []
+    for aoi in config.LEVEL1_AOIS:
+        for m in MODELS:
+            met = _load(config.RESULTS_DIR / run_id(aoi, m) / "metrics.json")
+            if met and met.get("confusion_matrix") and "tolerant" in met:
+                one = sum_counts([{"strict": {"confusion_matrix": met["confusion_matrix"],
+                                              **{k: met[k] for k in ("precision", "recall", "f1", "iou")}},
+                                   "tolerant": met["tolerant"], "objects": met["objects"]}])
+                hrows.append([f"`{aoi}`", f"{met['loss_area_ha']['hansen_in_domain']:.1f}",
+                              f"{met['loss_area_ha']['pipeline']:.1f}", *_metric_row(m, one)])
+    if hrows:
+        out += ["", "For context only (not the Level 1 result): the same runs scored against Hansen, which at "
+                "these AOIs misses shrub and orchard clearing and is 30 m.", "",
+                _table(("AOI", "Hansen loss, ha", "Predicted loss, ha") + HEAD, hrows)]
     better = None if pending or not verdicts or None in verdicts else all(verdicts)
     return "\n".join(out), better
 
@@ -306,8 +334,10 @@ def section_verdict(l3, l2, l1) -> str:
              f"Default model: **{default}** (`config.MODEL_DEFAULT = {config.MODEL_DEFAULT!r}`). The rule, fixed before "
              "any RF result on Level 1 or Level 2 existed: RF becomes the default only if it beats the threshold on Level 1 and Level 2. "]
     if default == "threshold":
-        lines[-1] += ("Level 1 or Level 2 is still missing, so the threshold stays the default for now."
-                      if None in (l1, l2) else "RF has not met it, so the threshold stays the default.")
+        missing = [n for n, v in (("Level 1", l1), ("Level 2", l2)) if v is None]
+        lines[-1] += (f"{' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} not decided yet, so the "
+                      "threshold stays the default for now." if missing else
+                      "RF has not met it, so the threshold stays the default.")
         lines[-1] += (" The RF threshold was chosen on the Ukrainian validation split only; the evaluation AOIs "
                       "and the test split were used for nothing but these tables.")
     if default != config.MODEL_DEFAULT:
@@ -318,8 +348,7 @@ def section_verdict(l3, l2, l1) -> str:
 
 LIMITATIONS = """### Limitations of the stage 2 comparison
 
-- **Training region differs from Uzbekistan.** The RF learned from temperate Ukrainian forest (Carpathians,
-  Polissia, forest-steppe), mostly logging and some fire. Uzbekistan has arid mountain juniper and walnut-fruit
+- **Training region differs from Uzbekistan.** The RF learned from temperate Ukrainian forest. Uzbekistan has arid mountain juniper and walnut-fruit
   forest, riparian tugai and poplar plantations, with sparse canopy and strong terrain shading; the
   spectral signature of loss and of "no change" differs. Level 2 (neighbouring mountains) and Level 1 measure
   this transfer; Level 3 does not.
@@ -352,7 +381,18 @@ def train_coverage() -> str:
             f"{total:,} train tiles. The {man['n_selected']} training tiles come from {len(bins) - len(empty)} of "
             f"{spec.get('n', '?')} equal-width tile-id bins (ids {spec.get('lo')}..{spec.get('hi')}; the dataset "
             "orders ids by region), per bin: " + ", ".join(f"{b}: {n}" for b, n in bins.items()) +
-            ". Bins without reachable labels are not represented.")
+            ". Bins without reachable labels are not represented." + test_coverage())
+
+
+def test_coverage() -> str:
+    man = _load(config.UKR_DIR / "manifest_test.json")
+    if man is None:
+        return ""
+    spec, bins = man.get("id_bins", {}), man.get("tiles_per_bin", {})
+    hi = max(int(t["tile"].rsplit("_", 1)[1]) for t in man["tiles"]) if man["tiles"] else None
+    return (f" The {man['n_selected']} test tiles come from {sum(1 for n in bins.values() if n)} of {spec.get('n')} "
+            f"test id bins (highest id {hi} of {spec.get('hi')}), because the loose 'before' images exist only for "
+            "the lower ids, so Level 3 covers part of the test regions only.")
 
 
 def sample_sizes() -> str:
