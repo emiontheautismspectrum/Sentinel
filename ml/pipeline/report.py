@@ -61,6 +61,11 @@ def render_table(metrics: list[dict]) -> str:
     return "\n".join(lines) + "\n" + note
 
 
+def collect_metrics(results_dir: Path = config.RESULTS_DIR) -> list[Path]:
+    """metrics.json of every finished run (staging folders start with a dot and are skipped)."""
+    return [p for p in sorted(results_dir.glob("*/metrics.json")) if not p.parent.name.startswith(".")]
+
+
 def update_validation_doc(paths: list[Path], doc: Path = config.VALIDATION_DOC) -> None:
     metrics = [json.loads(Path(p).read_text(encoding="utf-8")) for p in paths]
     metrics.sort(key=lambda m: m["run_id"])
@@ -76,8 +81,11 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m pipeline.report", description=__doc__.splitlines()[0])
     p.add_argument("metrics", nargs="*", help="metrics.json files or glob patterns")
     args = p.parse_args(argv)
+    if args.metrics:
+        paths = sorted({Path(f) for pat in args.metrics for f in (glob.glob(pat) or [pat]) if Path(f).is_file()})
+    else:
+        paths = collect_metrics(config.RESULTS_DIR)
     patterns = args.metrics or [str(config.RESULTS_DIR / "*" / "metrics.json")]
-    paths = sorted({Path(f) for pat in patterns for f in (glob.glob(pat) or [pat]) if Path(f).is_file()})
     if not paths:
         print(f"no metrics.json found for {patterns}", file=sys.stderr)
         return 1

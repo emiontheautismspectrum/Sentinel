@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import re
 import shutil
 import sys
@@ -24,6 +25,38 @@ from .errors import PipelineError
 from .period import check_order, parse_period, season_warning
 
 log = logging.getLogger("pipeline")
+
+
+@contextmanager
+def staged_output(target: Path, overwrite: bool):
+    """Yield a temporary folder next to `target`; move it into place only on success.
+
+    Previous results in `target` are replaced only after the new run finished, so a
+    failed run never destroys them. The temporary folder is removed on failure.
+    """
+    if target.exists() and not overwrite:
+        raise PipelineError(f"Output folder {target} already exists; use another --run-id or --overwrite.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.parent / f".{target.name}.partial-{os.getpid()}"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir()
+    try:
+        yield tmp
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    backup = None
+    if target.exists():
+        backup = target.parent / f".{target.name}.old-{os.getpid()}"
+        os.replace(target, backup)
+    try:
+        os.replace(tmp, target)
+    except OSError:
+        if backup is not None:
+            os.replace(backup, target)
+        raise
+    if backup is not None:
+        shutil.rmtree(backup, ignore_errors=True)
 
 
 @contextmanager
@@ -63,20 +96,10 @@ def _slug(text: str) -> str:
 
 
 def run(args: argparse.Namespace) -> Path:
-    # Heavy imports here so `--help` and argument errors are instant.
-    import numpy as np
+    """Validate inputs, run all steps into a staging folder, publish it on success.
 
-    from .layers import write_layers
-    from .models.threshold import detect_loss
-    from .postprocess.area import mask_area_ha
-    from .postprocess.vectorize import polygonize, to_feature_collection
-    from .processing.cloud_mask import valid_observations
-    from .processing.composite import check_coverage, median_composite, write_composite
-    from .processing.indices import compute_indices
-    from .raster_io import write_geotiff
-    from .reference.worldcover import landcover
-    from .result import build_result, shape_errors
-
+    Heavy imports live in _run_steps so `--help` and argument errors are instant.
+    """
     before_p, after_p = parse_period(args.before, "before"), parse_period(args.after, "after")
     check_order(before_p, after_p)
     warnings: list[str] = []
@@ -91,12 +114,34 @@ def run(args: argparse.Namespace) -> Path:
         "AOI %s: %.2f km2, EPSG:%d, grid %dx%d px", aoi.name, aoi.area_km2, aoi.epsg, aoi.grid.width, aoi.grid.height
     )
     run_id = args.run_id or f"{_slug(aoi.name)}_{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
-    out_dir = config.RESULTS_DIR / run_id
-    if out_dir.exists():
-        if not args.overwrite:
-            raise PipelineError(f"Output folder {out_dir} already exists; use another --run-id or --overwrite.")
-        shutil.rmtree(out_dir)  # stale files (e.g. an old metrics.json) must not survive
-    out_dir.mkdir(parents=True)
+    final_dir = config.RESULTS_DIR / run_id
+    with staged_output(final_dir, args.overwrite) as out_dir:
+        _run_steps(args, aoi, aoi_mask, before_p, after_p, run_id, out_dir, warnings)
+
+    if args.evaluate and args.update_docs:
+        from .report import collect_metrics, update_validation_doc
+
+        all_runs = collect_metrics(config.RESULTS_DIR)
+        update_validation_doc(all_runs)
+        log.info("updated %s with %d run(s)", config.VALIDATION_DOC, len(all_runs))
+    log.info("results in %s", final_dir)
+    return final_dir
+
+
+def _run_steps(args, aoi, aoi_mask, before_p, after_p, run_id: str, out_dir: Path, warnings: list[str]) -> None:
+    """All processing steps; every file goes to `out_dir` (a staging folder)."""
+    import numpy as np
+
+    from .layers import write_layers
+    from .models.threshold import detect_loss
+    from .postprocess.area import mask_area_ha
+    from .postprocess.vectorize import polygonize, to_feature_collection
+    from .processing.cloud_mask import valid_observations
+    from .processing.composite import check_coverage, median_composite, write_composite
+    from .processing.indices import compute_indices
+    from .raster_io import write_geotiff
+    from .reference.worldcover import landcover
+    from .result import build_result, shape_errors
 
     if args.source == "copernicus":
         from .sources.copernicus import fetch_scenes
@@ -229,15 +274,6 @@ def run(args: argparse.Namespace) -> Path:
             "precision %s, recall %s, F1 %s, IoU %s (vs Hansen %d-%d)",
             metrics["precision"], metrics["recall"], metrics["f1"], metrics["iou"], y0, y1,
         )
-        if args.update_docs:
-            from .report import update_validation_doc
-
-            all_runs = sorted(config.RESULTS_DIR.glob("*/metrics.json"))
-            update_validation_doc(all_runs)
-            log.info("updated %s with %d run(s)", config.VALIDATION_DOC, len(all_runs))
-
-    log.info("results in %s", out_dir)
-    return out_dir
 
 
 def main(argv: list[str] | None = None) -> int:
