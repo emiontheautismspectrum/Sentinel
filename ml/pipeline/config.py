@@ -59,22 +59,45 @@ S2_DN_OFFSET = 0.0
 S2_DN_NODATA = -32768
 # BOA_ADD_OFFSET of processing baseline >= 04.00 products (DN = reflectance*10000 + 1000).
 S2_BOA_ADD_OFFSET = -1000
-# Offset detection for local files without metadata: share of clear B02-B04 pixels
-# below DN 1000. With the offset that share is ~0 (it would mean negative reflectance).
+# Local inputs: --local-offset default. "auto" decides per file from evidence (below);
+# 0 or -1000 applies that value to every local file.
+LOCAL_OFFSET_CHOICES = ("auto", "0", "-1000")
+LOCAL_OFFSET_DEFAULT = "auto"
+# Evidence 1, visible values: share of clear B02-B04 values below DN 1000. With the
+# offset it is ~0 (anything below would be negative reflectance). A share of ~0 alone
+# is NOT proof of the offset (bright bare scenes have it too); it is only used to
+# confirm a -1000 tag (share <= OFFSET_MAX_SHARE_BELOW) or to contradict one.
 OFFSET_DETECT_BANDS = ("B02", "B03", "B04")
 OFFSET_DETECT_DN = 1000
-OFFSET_MAX_SHARE_BELOW = 0.001  # at most this share below 1000 -> offset present
-NO_OFFSET_MIN_SHARE_BELOW = 0.01  # at least this share below 1000 -> no offset
-OFFSET_DETECT_MIN_PIXELS = 1000
+OFFSET_MAX_SHARE_BELOW = 0.001
+# Positive evidence of NO offset (used only to confirm a 0 tag): at least this share
+# of clear visible values below DN 1000 (vegetation, water, shadow without offset).
+NO_OFFSET_MIN_SHARE_BELOW = 0.01
+OFFSET_DETECT_MIN_PIXELS = 1000  # fewer clear visible values: the file cannot be judged
+# Evidence 2, dark target: the 10th percentile of B12 over clear water (SCL 6). Water is
+# near 0 in SWIR, so it is < 1000 without the offset and >= 1000 with it. B12, not B08:
+# on the cached CDSE scenes (no offset) turbid Syr Darya water reached B08 p10 1543,
+# while B12 p10 stayed <= 592 in all 71 scenes with water.
+DARK_TARGET_BAND = "B12"
+DARK_TARGET_PERCENTILE = 10
+DARK_TARGET_DN = 1000
+DARK_TARGET_MIN_PIXELS = 20  # clear water pixels in the 1:4 decimated read (~3 ha at 10 m)
 # Float inputs are accepted only as reflectance: 1st-99th percentile of clear values
-# within this range (slightly negative and >1 values occur in L2A).
+# within this range (slightly negative and >1 values occur in L2A), and a 99th
+# percentile of at least FLOAT_MIN_P99 (rules out values divided by 10000 twice).
 FLOAT_REFLECTANCE_RANGE = (-0.2, 1.5)
-# Plausibility of the scaling after harmonization: median B08 (NIR) DN of clear
-# vegetation and bare-land pixels (SCL 4, 5) of a period. Real scenes are roughly
-# 1500..4500; values far outside mean wrong scaling (e.g. reflectance x 100, double
-# offset of a dark scene, DN x 10).
+FLOAT_MIN_P99 = 0.05
+FLOAT_CHECK_MIN_VALUES = 100  # fewer clear values: a float file cannot be verified
+# Plausibility of the scaling after harmonization, per file: median B08 (NIR) DN of
+# clear vegetation and bare-land pixels (SCL 4, 5). Real scenes are roughly 1500..4500.
+# It catches gross errors (reflectance x 100, DN x 10); it cannot see a +-1000 offset
+# error, which stays inside the window.
+# Mostly cloudy scenes are not judged: their few "clear land" pixels are often cloud
+# edges (two cached CDSE scenes had ~0.3 % such pixels with median B08 6000..8500).
+# On the 357 judged cached scenes the medians were 1964..4768.
 PLAUSIBLE_B08_MEDIAN_DN = (500, 8000)
 PLAUSIBLE_MIN_PIXELS = 100
+PLAUSIBLE_MIN_LAND_SHARE = 0.10  # of the file's pixels with data
 
 # Scene Classification (SCL) classes treated as invalid observations.
 # Source: SentiWiki, Sentinel-2 Processing, Level-2A "Table 3: Scene classification

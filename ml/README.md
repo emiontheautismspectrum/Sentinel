@@ -64,13 +64,16 @@ python -m pipeline.run `
 
 Useful flags: `--threshold -0.25` (dNDVI threshold), `--min-area-ha 1.0`,
 `--run-id my_run` (letters, digits, `_`, `-`; an existing folder is refused
-unless `--overwrite`), `--source local --inputs-dir data/inputs`,
+unless `--overwrite`), `--source local --inputs-dir data/inputs` with
+`--local-offset {auto,0,-1000}` and the per-period `--local-offset-before` /
+`--local-offset-after` (see "Local input format"),
 `--allow-old-mask` (with `--evaluate`: evaluate a "before" period that starts
 before 2021, the WorldCover year; otherwise refused), `--allow-outside-region`
 (accept an AOI centroid outside lat 30..50 / lon 50..90, otherwise refused as
 likely swapped coordinates), `--update-docs` (with `--evaluate`: rebuild the
-tables in `docs/validation.md` from all runs in `data/results`), `-v` (debug logs). Expected failures (bad AOI,
-too cloudy, auth missing, network) print one error line and exit with code 2.
+tables in `docs/validation.md` from all runs in `data/results`), `-v` (debug
+logs). Expected failures (bad AOI, too cloudy, auth missing, network, inputs
+with unclear scaling) print one error line and exit with code 2.
 
 `SENTINEL_DATA_DIR` (environment or `ml/.env`) moves `data/` elsewhere. AOIs are
 limited to 100 km2 and their bounding box to 200 km2 (`config.py`).
@@ -94,7 +97,7 @@ Tests (no network): `pytest ml`
 | `polygons.geojson` | same polygons as in `result.json` |
 | `composite_{before,after}.tif`, `..._count.tif` | median reflectance (6 bands) and number of clear observations |
 | `indices_{before,after}.tif` | NDVI, NBR, NDMI |
-| `forest_before.tif`, `dndvi.tif`, `loss_mask.tif`, `hansen_loss.tif` | intermediate rasters in the UTM grid |
+| `forest_before.tif`, `dndvi.tif`, `loss_mask.tif`, `hansen_loss.tif` | intermediate rasters in the UTM grid (`hansen_loss.tif` only when Hansen has labels for the window) |
 
 A run writes into a staging folder `data/results/.<run_id>.partial-<pid>` and
 renames it to `data/results/<run_id>` only when everything succeeded; with
@@ -133,8 +136,13 @@ reference rasters per grid), so reruns do not download again.
   `id` and properties `area_ha`, `cause` (null), `became` (null), `confidence`
   (null for the threshold model).
 - `loss_percent` = loss area / forest area before x 100. If forest area is 0 it is
-  0 and a `warnings` list is added. `warnings` is optional and also carries the
-  "periods cover different months" warning.
+  0 and a `warnings` list is added.
+- `warnings` is optional (present only when non-empty). Besides zero forest it
+  carries: periods covering different months, a "before" period older than the
+  WorldCover 2021 mask, an AOI outside the expected region (with
+  `--allow-outside-region`), local files dropped (fully cloudy or without usable
+  offset evidence) and a `--local-offset` value that disagrees with the files'
+  evidence. `metrics.json` repeats the same list.
 - Layer URLs are `/layers/<run_id>/<name>.png`; the files are in
   `data/results/<run_id>/`, so the backend serves that folder under `/layers/`.
 - `bounds` = `[[south, west], [north, east]]` in EPSG:4326 of the PNGs.
@@ -143,9 +151,9 @@ reference rasters per grid), so reruns do not download again.
 
 | Step | Module | What it does |
 |---|---|---|
-| AOI | `aoi.py` | Reads one Polygon (EPSG:4326), checks validity and the 100 km2 limit, picks the UTM zone of its centroid and builds a 10 m grid snapped to whole pixels. All raster work and areas use this CRS. |
+| AOI | `aoi.py` | Reads one Polygon (EPSG:4326, UTF-8 with or without BOM), checks validity, the 100 km2 area and 200 km2 bounding-box limits and the expected region, picks the UTM zone of its centroid and builds a 10 m grid snapped to whole pixels. All raster work and areas use this CRS. |
 | Fetch | `sources/copernicus.py` | Runs an openEO batch job on CDSE: `load_collection(SENTINEL2_L2A, bands, bbox, period, max_cloud_cover=80)` -> `resample_spatial(10 m, UTM, nearest)` -> one GeoTIFF per date, cached. |
-| Fetch (offline) | `sources/local_files.py` | Same contract from GeoTIFFs in `data/inputs/` (see below). |
+| Fetch (offline) | `sources/local_files.py` | Same contract from GeoTIFFs in `data/inputs/`, with value-type, offset and plausibility checks (see below). |
 | Cloud mask | `processing/cloud_mask.py` | Drops observations whose SCL class is 0, 1, 3, 8, 9, 10 or 11, or whose reflectance is no data. |
 | Composite | `processing/composite.py` | Per-pixel median of the clear observations plus their count; fails if more than 30 % of the AOI has no clear observation. |
 | Indices | `processing/indices.py` | NDVI, NBR, NDMI; zero denominators and no data become NaN without numpy warnings. |
@@ -154,7 +162,7 @@ reference rasters per grid), so reruns do not download again.
 | Polygons | `postprocess/vectorize.py`, `area.py` | Polygonizes the mask (4-connectivity), drops patches < 0.5 ha, areas in hectares from the UTM geometry, exports EPSG:4326. |
 | Layers | `layers.py` | RGB (B04/B03/B02) with a shared 2-98 % stretch and the loss mask, warped to EPSG:3857 and saved as RGBA PNGs. |
 | Reference | `reference/hansen.py` | Hansen GFC `lossyear` and `treecover2000`, nearest-neighbour from 30 m to 10 m; label = loss year in [midpoint year of before, midpoint year of after]; `--evaluate` needs periods of at most 12 months. |
-| Validation | `validation.py`, `report.py` | Precision, recall, F1, IoU, confusion matrix and loss areas inside the forest mask; `python -m pipeline.report` fills the table in `docs/validation.md`. |
+| Validation | `validation.py`, `report.py` | Precision, recall, F1, IoU, confusion matrix and loss areas inside the forest mask; `python -m pipeline.report` fills the metrics table and the AOI table in `docs/validation.md`. |
 
 All thresholds and defaults are in `pipeline/config.py`.
 
@@ -164,40 +172,85 @@ Reflectance = DN x 0.0001. Sentinel-2 L2A products from processing baseline 04.0
 (25 Jan 2022) carry a `BOA_ADD_OFFSET` (SentiWiki, S2 products). The CDSE openEO
 `SENTINEL2_L2A` collection metadata (`summaries.raster:bands`) states
 `scale 0.0001, offset 0` for every spectral band, i.e. the backend already removes
-that offset, so no offset is applied (`S2_DN_OFFSET = 0`).
+that offset, so no offset is applied (`S2_DN_OFFSET = 0`). Each downloaded scene
+is still checked against clear water (dark target, see below); a contradiction
+stops the run.
 
 ### Local input format (`--source local`)
 
 One GeoTIFF per acquisition date anywhere under `data/inputs/`, the date in the
-file name as `YYYY-MM-DD` or `YYYYMMDD`. Bands B02, B03, B04, B08, B11, B12 (DN,
-scale 0.0001) and SCL, identified by band descriptions or, without descriptions,
-exactly these 7 bands in this order. Any CRS/resolution; bands are resampled onto
-the 10 m grid with nearest neighbour. A Copernicus cache folder
-(`data/cache/s2/<key>/`) is itself a valid input folder.
+file name as `YYYY-MM-DD` or `YYYYMMDD`. Bands B02, B03, B04, B08, B11, B12 and
+SCL, identified by band descriptions or, without descriptions, exactly these 7
+bands in this order. Any CRS/resolution; bands are resampled onto the 10 m grid
+with nearest neighbour.
 
-- **Value types.** Integer bands are DN. Float bands are accepted only as
-  reflectance 0..1 (1st-99th percentile of clear values within -0.2..1.5) and are
-  converted to DN = round(reflectance x 10000); other float files are refused.
-- **Offset.** Raw products from processing baseline 04.00 store DN = reflectance x
-  10000 + 1000. Two pieces of evidence are checked for every file: its metadata
-  (`BOA_ADD_OFFSET*` or `PROCESSING_BASELINE` tag, or a GDAL band scale 0.0001
-  with offset -0.1) and, when it has at least 1000 clear B02-B04 values, its value
-  distribution (with the offset at most 0.1 % of them are below DN 1000, without
-  it at least 1 %). Metadata that contradicts the values is refused (e.g. a double
-  offset: already harmonized data still tagged -1000), and so are files of one
-  period that disagree and before/after periods that disagree. A file with too few
-  clear pixels takes the offset of the other files of its period. Values are
-  harmonized to "no offset" on reading. Known risk: a scene of only very bright
-  bare ground (desert, snow) has almost no visible values below DN 1000 even
-  without the offset and can look offset; such inputs are refused rather than
-  mis-scaled, and need correct metadata. CDSE output is checked the same way with
-  offset 0 as its metadata.
-- **Plausibility.** After harmonization the median B08 of clear vegetation and
-  bare-land pixels (SCL 4, 5) of each period must be 500..8000 DN; otherwise the
-  scaling is wrong and the period is refused.
-- **No data.** -32768 and the file's declared nodata value are always no data. DN 0
-  is no data only when the file declares no nodata value or carries the offset (ESA
-  convention); with a declared nodata such as -32768 (CDSE output), 0 is a value.
+- **Value types.** Integer bands are DN (reflectance x 10000, possibly + 1000).
+  Float bands are accepted only as reflectance 0..1: the 1st-99th percentile of
+  clear values must lie in -0.2..1.5 and the 99th percentile must be at least
+  0.05. They become DN = round(reflectance x 10000) before the offset is applied.
+  Other float files are refused.
+- **Offset: `--local-offset 0` or `-1000` (recommended at the hackathon once the
+  data product is known).** Raw products from processing baseline 04.00 store
+  DN = reflectance x 10000 + 1000. With an explicit value, that offset is applied
+  to every local file. The evidence below is still collected, and a disagreement
+  only adds a warning to `result.json`. Use `0` for harmonized data (CDSE openEO
+  output, e.g. a `data/cache/s2/<key>/` folder, or ESA products before baseline
+  04.00) and `-1000` for raw ESA products from baseline 04.00.
+- **Offset: `--local-offset auto` (default) never guesses.** Per file:
+  - A -1000 tag (`BOA_ADD_OFFSET*`, `PROCESSING_BASELINE` >= 04.00, or a GDAL
+    band scale 0.0001 with offset -0.1) is accepted only if the values confirm
+    it: at most 0.1 % of the clear B02-B04 values below DN 1000 (with the offset,
+    anything below would be negative reflectance), and clear water, if present,
+    not dark. If the values contradict the tag (e.g. a double offset), the run is
+    refused. If there are too few clear values to confirm, the file is dropped.
+  - A 0 tag is accepted unless clear water shows the offset.
+  - Without a tag, only a dark target decides: the 10th percentile of B12 over
+    clear water (SCL 6, at least 20 pixels in a 1:4 decimated read). Below DN 1000
+    means no offset, at or above means offset. "No visible values below 1000"
+    alone never decides -1000, because bright bare scenes (desert, snow, bright
+    soil) also have none. B12 is used, not B08: in the cached CDSE scenes (no
+    offset) turbid Syr Darya water reached a B08 10th percentile of 1543, while
+    B12 stayed at or below 592 in all 71 scenes with water.
+  - A file without a tag and with fewer than 1000 clear visible values is dropped
+    with a warning. It never takes the offset of the other files. A file without
+    a tag and without clear water stops the run with a hint to use
+    `--local-offset`.
+  - Files of one period that disagree are refused.
+- **Before and after with different offsets** (periods on both sides of processing
+  baseline 04.00, e.g. raw ESA summer 2021 vs summer 2022). This is accepted only
+  when the offset of each period is confirmed on its own, and each period is then
+  harmonized with its own offset. A period counts as confirmed when every file has
+  metadata and the values agree with it: at most 0.1 % of clear visible values below
+  DN 1000 for -1000, at least 1 % for 0, or clear water agreeing. An explicit
+  offset for that period also counts. A file decided by clear water alone (no
+  metadata) does not confirm its period. Otherwise the pair is refused, and the
+  error names the unconfirmed period. `metrics.json` records per period
+  `input_boa_offset`, `input_offset_confirmed` and `input_offset_basis`.
+- **Per-period flags.** `--local-offset-before` and `--local-offset-after` take the
+  same values as `--local-offset` and override it for their period only, e.g.
+  `--local-offset-before 0 --local-offset-after -1000` for raw ESA products from
+  before and after baseline 04.00.
+- **Dropped files (every mode).** Fully cloudy files, and float files with too few
+  clear values (under 100) to verify, are dropped with a warning in `result.json`.
+  If no file of a period is left, the period is refused.
+- **Plausibility (every file).** After harmonization the median B08 of clear
+  vegetation and bare-land pixels (SCL 4, 5) must be 500..8000 DN, checked when a
+  file has at least 100 such pixels and they are at least 10 % of its pixels with
+  data; otherwise the run is refused and names the file. Mostly cloudy scenes are
+  not judged: their few "clear land" pixels are often cloud edges (two cached CDSE
+  scenes had a median B08 of 6000..8500 that way, while the 357 judged cached
+  scenes had 1964..4768). This catches gross errors (reflectance in percent, DN x 10). A +-1000
+  offset error stays inside the window, which is why the offset rules above exist.
+- **No data.** -32768 (and NaN in float files) and the file's declared nodata value
+  are always no data. DN 0 is no data only when the file declares no nodata value
+  or carries the offset (ESA convention); with a declared nodata such as -32768
+  (CDSE output), 0 is a value.
+- **Known limits.**
+  - Auto mode needs a tag or clear water in each file, so dry scenes without water
+    need `--local-offset` (or the per-period flags).
+  - A pair whose periods have different offsets but are not both confirmed (e.g.
+    untagged files decided by clear water only) is refused. Pass the per-period
+    flags if you know the products.
 
 ## Stage 2: Random Forest
 

@@ -97,6 +97,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--after", required=True, help="period after, YYYY-MM-DD/YYYY-MM-DD")
     p.add_argument("--source", choices=("copernicus", "local"), default="copernicus")
     p.add_argument("--inputs-dir", type=Path, default=config.INPUTS_DIR, help="folder with GeoTIFFs for --source local")
+    p.add_argument(
+        "--local-offset", choices=config.LOCAL_OFFSET_CHOICES, default=config.LOCAL_OFFSET_DEFAULT,
+        help="--source local: BOA_ADD_OFFSET of the files (0 or -1000), or auto = decide per file from tags and "
+             "clear water (default auto)",
+    )
+    for key in ("before", "after"):
+        p.add_argument(
+            f"--local-offset-{key}", choices=config.LOCAL_OFFSET_CHOICES, default=None,
+            help=f"--source local: like --local-offset, for the '{key}' period only (overrides --local-offset)",
+        )
     p.add_argument("--evaluate", action="store_true", help="compare with Hansen GFC and write metrics.json")
     p.add_argument(
         "--allow-old-mask", action="store_true",
@@ -239,27 +249,43 @@ def _run_steps(args, aoi, aoi_mask, before_p, after_p, run_id: str, out_dir: Pat
     if args.source == "copernicus":
         from .sources.copernicus import fetch_scenes
 
-        def fetch(period):
+        def fetch(period, key):
             return fetch_scenes(aoi, period, non_interactive=args.non_interactive)
     else:
         from .sources.local_files import fetch_scenes as fetch_local
+        from .sources.local_files import parse_local_offset
 
-        def fetch(period):
-            return fetch_local(aoi, period, args.inputs_dir)
+        def fetch(period, key):
+            per_period = getattr(args, f"local_offset_{key}")
+            flag = f"--local-offset-{key}" if per_period is not None else "--local-offset"
+            value = parse_local_offset(per_period if per_period is not None else args.local_offset)
+            return fetch_local(aoi, period, args.inputs_dir, local_offset=value, offset_flag=flag)
 
     composites, inputs_info = {}, {}
     for key, period in (("before", before_p), ("after", after_p)):
         with step(f"fetch {key} ({args.source})"):
-            stack = fetch(period)
+            stack = fetch(period, key)
+        warnings.extend(stack.warnings)  # already logged by the source
         if key == "after" and stack.input_offset != inputs_info["before"]["input_boa_offset"]:
-            raise PipelineError(
-                f"'before' and 'after' inputs use different reflectance scaling (BOA_ADD_OFFSET "
-                f"{inputs_info['before']['input_boa_offset']} vs {stack.input_offset}); harmonize the inputs first."
+            # Allowed across processing baseline 04.00 only if each period's offset stands on its own.
+            confirmed = {"before": inputs_info["before"]["input_offset_confirmed"], "after": stack.offset_confirmed}
+            weak = [k for k, ok in confirmed.items() if not ok]
+            if weak:
+                raise PipelineError(
+                    f"'before' and 'after' inputs use different reflectance scaling (BOA_ADD_OFFSET "
+                    f"{inputs_info['before']['input_boa_offset']} vs {stack.input_offset}) and the offset of the "
+                    f"{' and '.join(weak)} period is not confirmed (needs metadata plus agreeing values or clear "
+                    f"water, or an explicit --local-offset-{weak[0]}); harmonize the inputs first."
+                )
+            log.info(
+                "before/after offsets differ (%d vs %d), each confirmed: each period is harmonized with its own",
+                inputs_info["before"]["input_boa_offset"], stack.input_offset,
             )
         with step(f"cloud mask + composite {key}"):
             valid = valid_observations(stack)
             comp = median_composite(stack, valid)
             n_scenes, input_offset = len(stack.dates), stack.input_offset
+            offset_confirmed, offset_basis = stack.offset_confirmed, stack.offset_basis
             del stack, valid
             empty_share = check_coverage(comp, aoi_mask)
             write_composite(comp, out_dir, f"composite_{key}")
@@ -268,6 +294,8 @@ def _run_steps(args, aoi, aoi_mask, before_p, after_p, run_id: str, out_dir: Pat
             "period": period.label,
             "scenes": n_scenes,
             "input_boa_offset": input_offset,
+            "input_offset_confirmed": offset_confirmed,
+            "input_offset_basis": offset_basis,
             "aoi_share_without_clear_obs": round(empty_share, 4),
             "median_clear_obs": float(np.median(comp.count[aoi_mask])),
         }
