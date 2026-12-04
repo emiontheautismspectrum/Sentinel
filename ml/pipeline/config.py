@@ -89,8 +89,12 @@ FLOAT_CHECK_MIN_VALUES = 100  # fewer clear values: a float file cannot be verif
 # clear vegetation and bare-land pixels (SCL 4, 5). Real scenes are roughly 1500..4500.
 # It catches gross errors (reflectance x 100, DN x 10); it cannot see a +-1000 offset
 # error, which stays inside the window.
+# Mostly cloudy scenes are not judged: their few "clear land" pixels are often cloud
+# edges (two cached CDSE scenes had ~0.3 % such pixels with median B08 6000..8500).
+# On the 357 judged cached scenes the medians were 1964..4768.
 PLAUSIBLE_B08_MEDIAN_DN = (500, 8000)
 PLAUSIBLE_MIN_PIXELS = 100
+PLAUSIBLE_MIN_LAND_SHARE = 0.10  # of the file's pixels with data
 
 # Scene Classification (SCL) classes treated as invalid observations.
 # Source: SentiWiki, Sentinel-2 Processing, Level-2A "Table 3: Scene classification

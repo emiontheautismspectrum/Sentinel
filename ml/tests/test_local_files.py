@@ -307,3 +307,22 @@ def test_offset_files_treat_raw_zero_as_nodata(aoi, tmp_path, rng):
     f = _write(aoi, tmp_path / "S2_20230610.tif", vals, nodata=-32768, dtype="int16", tags={"BOA_ADD_OFFSET": "-1000"})
     stack = local_files.stack_from_files([f], aoi, SUMMER)
     assert stack.bands["B08"][0, -1, 0] == config.S2_DN_NODATA  # not -1000
+
+
+def test_mostly_cloudy_scene_is_not_judged_for_plausibility(aoi, tmp_path, rng):
+    """Real case (Zaamin, 2021-07-05): ~0.3 % "not vegetated" pixels that are cloud
+    edges, median B08 8532. Such scenes are skipped, clear ones are still judged."""
+    h, w = aoi.grid.shape
+    vals = _values(rng, aoi.grid.shape, VEG)
+    scl = np.full((h, w), 9)
+    scl[POND] = 6
+    scl[-3:, -3:] = 5  # 9 cloud-edge pixels labelled "not vegetated"
+    for b in vals:
+        vals[b][-3:, -3:] = 9000
+    scl[40:48, 40:52] = 5  # plus ~100 more bright cloud-edge pixels, still < 10 % of the file
+    for b in vals:
+        vals[b][40:48, 40:52] = 9500
+    f = _write(aoi, tmp_path / "S2_20230610.tif", vals, scl=scl)
+    stack = local_files.stack_from_files([f], aoi, SUMMER, local_offset=0)  # not refused
+    assert len(stack.dates) == 1
+    assert local_files.check_plausible({b: stack.bands[b][0] for b in stack.bands}, stack.scl[0], "x") is None

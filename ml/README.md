@@ -221,8 +221,11 @@ with nearest neighbour.
   If no file of a period is left, the period is refused.
 - **Plausibility (every file).** After harmonization the median B08 of clear
   vegetation and bare-land pixels (SCL 4, 5) must be 500..8000 DN, checked when a
-  file has at least 100 such pixels; otherwise the run is refused and names the
-  file. This catches gross errors (reflectance in percent, DN x 10). A +-1000
+  file has at least 100 such pixels and they are at least 10 % of its pixels with
+  data; otherwise the run is refused and names the file. Mostly cloudy scenes are
+  not judged: their few "clear land" pixels are often cloud edges (two cached CDSE
+  scenes had a median B08 of 6000..8500 that way, while the 357 judged cached
+  scenes had 1964..4768). This catches gross errors (reflectance in percent, DN x 10). A +-1000
   offset error stays inside the window, which is why the offset rules above exist.
 - **No data.** -32768 (and NaN in float files) and the file's declared nodata value
   are always no data. DN 0 is no data only when the file declares no nodata value

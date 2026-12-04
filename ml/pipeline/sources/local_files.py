@@ -36,8 +36,10 @@ Fully cloudy files (and float files with too few clear values to verify) are dro
 with a warning in every mode, unless no file is left.
 
 Plausibility. After harmonization the median B08 of clear vegetation and bare-land
-pixels (SCL 4, 5) of each file must lie in PLAUSIBLE_B08_MEDIAN_DN. This catches
-gross scaling errors only; a +-1000 offset error stays inside the window.
+pixels (SCL 4, 5) of each file must lie in PLAUSIBLE_B08_MEDIAN_DN, judged only when
+such pixels are at least PLAUSIBLE_MIN_LAND_SHARE of the file's pixels with data
+(mostly cloudy scenes are skipped). This catches gross scaling errors only; a
++-1000 offset error stays inside the window.
 
 No data. -32768 (and NaN in float files) is always no data, and so is the file's
 declared nodata value. DN 0 is no data only when the file declares no nodata value
@@ -382,8 +384,9 @@ def check_plausible(bands: dict[str, np.ndarray], scl: np.ndarray, label: str) -
     for arr in bands.values():
         land &= arr != config.S2_DN_NODATA
     values = bands["B08"][land]
-    if values.size < config.PLAUSIBLE_MIN_PIXELS:
-        return None
+    with_data = max(1, int(np.count_nonzero(scl > 0)))
+    if values.size < config.PLAUSIBLE_MIN_PIXELS or values.size / with_data < config.PLAUSIBLE_MIN_LAND_SHARE:
+        return None  # mostly cloudy: the few "land" pixels are often cloud edges
     median = float(np.median(values))
     lo, hi = config.PLAUSIBLE_B08_MEDIAN_DN
     if not lo <= median <= hi:
