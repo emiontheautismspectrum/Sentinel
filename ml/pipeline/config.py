@@ -66,6 +66,15 @@ OFFSET_DETECT_DN = 1000
 OFFSET_MAX_SHARE_BELOW = 0.001  # at most this share below 1000 -> offset present
 NO_OFFSET_MIN_SHARE_BELOW = 0.01  # at least this share below 1000 -> no offset
 OFFSET_DETECT_MIN_PIXELS = 1000
+# Float inputs are accepted only as reflectance: 1st-99th percentile of clear values
+# within this range (slightly negative and >1 values occur in L2A).
+FLOAT_REFLECTANCE_RANGE = (-0.2, 1.5)
+# Plausibility of the scaling after harmonization: median B08 (NIR) DN of clear
+# vegetation and bare-land pixels (SCL 4, 5) of a period. Real scenes are roughly
+# 1500..4500; values far outside mean wrong scaling (e.g. reflectance x 100, double
+# offset of a dark scene, DN x 10).
+PLAUSIBLE_B08_MEDIAN_DN = (500, 8000)
+PLAUSIBLE_MIN_PIXELS = 100
 
 # Scene Classification (SCL) classes treated as invalid observations.
 # Source: SentiWiki, Sentinel-2 Processing, Level-2A "Table 3: Scene classification

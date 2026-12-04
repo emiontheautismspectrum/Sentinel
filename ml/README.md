@@ -168,14 +168,26 @@ exactly these 7 bands in this order. Any CRS/resolution; bands are resampled ont
 the 10 m grid with nearest neighbour. A Copernicus cache folder
 (`data/cache/s2/<key>/`) is itself a valid input folder.
 
+- **Value types.** Integer bands are DN. Float bands are accepted only as
+  reflectance 0..1 (1st-99th percentile of clear values within -0.2..1.5) and are
+  converted to DN = round(reflectance x 10000); other float files are refused.
 - **Offset.** Raw products from processing baseline 04.00 store DN = reflectance x
-  10000 + 1000. The offset of each file is read from its metadata
-  (`BOA_ADD_OFFSET*` or `PROCESSING_BASELINE` tag, or a GDAL band scale 0.0001 with
-  offset -0.1). Without metadata it is detected from the clear-sky B02-B04 values of
-  the whole period: with the offset almost none are below DN 1000 (at most 0.1 %),
-  without it at least 1 % are. Anything in between is refused, and so are periods
-  that mix scalings and before/after pairs with different scalings. Values are
-  harmonized to "no offset" on reading.
+  10000 + 1000. Two pieces of evidence are checked for every file: its metadata
+  (`BOA_ADD_OFFSET*` or `PROCESSING_BASELINE` tag, or a GDAL band scale 0.0001
+  with offset -0.1) and, when it has at least 1000 clear B02-B04 values, its value
+  distribution (with the offset at most 0.1 % of them are below DN 1000, without
+  it at least 1 %). Metadata that contradicts the values is refused (e.g. a double
+  offset: already harmonized data still tagged -1000), and so are files of one
+  period that disagree and before/after periods that disagree. A file with too few
+  clear pixels takes the offset of the other files of its period. Values are
+  harmonized to "no offset" on reading. Known risk: a scene of only very bright
+  bare ground (desert, snow) has almost no visible values below DN 1000 even
+  without the offset and can look offset; such inputs are refused rather than
+  mis-scaled, and need correct metadata. CDSE output is checked the same way with
+  offset 0 as its metadata.
+- **Plausibility.** After harmonization the median B08 of clear vegetation and
+  bare-land pixels (SCL 4, 5) of each period must be 500..8000 DN; otherwise the
+  scaling is wrong and the period is refused.
 - **No data.** -32768 and the file's declared nodata value are always no data. DN 0
   is no data only when the file declares no nodata value or carries the offset (ESA
   convention); with a declared nodata such as -32768 (CDSE output), 0 is a value.
