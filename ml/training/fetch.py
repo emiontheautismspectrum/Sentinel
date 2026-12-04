@@ -42,6 +42,7 @@ from pathlib import Path
 
 import numpy as np
 import requests
+import urllib3
 
 from pipeline import config
 from pipeline.errors import PipelineError
@@ -116,7 +117,7 @@ def _get_small(url: str, session: requests.Session, budget: Budget, split: str) 
             r.raise_for_status()
             budget.add(len(r.content), split)
             return r.content
-        except requests.RequestException as exc:
+        except (requests.RequestException, urllib3.exceptions.HTTPError, OSError) as exc:
             wait = min(60, 2 ** attempt)
             log.warning("download failed (%s), retry in %ss: %s", exc, wait, url)
             time.sleep(wait)

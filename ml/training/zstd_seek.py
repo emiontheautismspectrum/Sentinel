@@ -28,6 +28,7 @@ import time
 from dataclasses import dataclass, field
 
 import requests
+import urllib3
 import zstandard
 
 from pipeline.errors import PipelineError
@@ -88,7 +89,7 @@ class RemoteArchive:
                 if len(data) != end - start + 1:
                     raise requests.HTTPError(f"short read {len(data)} of {end - start + 1} bytes")
                 return data
-            except (requests.RequestException, OSError) as exc:
+            except (requests.RequestException, urllib3.exceptions.HTTPError, OSError) as exc:
                 wait = min(30, 0.5 * 2 ** attempt)
                 log.debug("range %d-%d failed (%s), retry in %.1fs", start, end, exc, wait)
                 time.sleep(wait)
