@@ -1,0 +1,25 @@
+{
+  "job_id": "uz_demo_namangan_20261204T101500Z",
+  "aoi_id": "uz_demo_namangan",
+  "period_before": "2023-06-01/2023-08-31",
+  "period_after": "2024-06-01/2024-08-31",
+  "stats": {"forest_area_ha": 80.2, "loss_area_ha": 13.57, "loss_percent": 16.92},
+  "polygons": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "id": 1,
+        "geometry": {"type": "Polygon", "coordinates": [[[71.2001, 40.9301], [71.2041, 40.9301], [71.2041, 40.9331], [71.2001, 40.9331], [71.2001, 40.9301]]]},
+        "properties": {"area_ha": 13.57, "cause": null, "became": null, "confidence": null}
+      }
+    ]
+  },
+  "layers": {
+    "before_rgb": "/layers/uz_demo_namangan_20261204T101500Z/before_rgb.png",
+    "after_rgb": "/layers/uz_demo_namangan_20261204T101500Z/after_rgb.png",
+    "loss_mask": "/layers/uz_demo_namangan_20261204T101500Z/loss_mask.png",
+    "bounds": [[40.92, 71.19], [40.94, 71.21]]
+  },
+  "model": {"version": "threshold_v1", "params": {"dndvi_threshold": -0.2, "min_patch_ha": 0.5}}
+}

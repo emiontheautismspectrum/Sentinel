@@ -1,0 +1,435 @@
+r"""Challenge 4: forest loss 2018-2025 for the Zaamin and Bostanlyk districts.
+
+    python -m pipeline.challenge --district zaamin|bostanlyk|all --years 2018-2025 \
+        [--min-patch-ha X] [--no-firms] [--dry-run]
+
+Produces, per district, in data/results/challenge4/<district>/: tree_cover_*.tif,
+loss_year_*.tif, loss_*.geojson, loss_<first>_<last>_*.geojson, summary_*.csv,
+layers/*.png, result.json (schema 1.1) and run.json (runtime, openEO credits,
+fallbacks, skipped checks). Resumable: cached composites (per tile and year) and a
+finished series with the same parameters are reused.
+
+--dry-run runs one year for the uz_test_zaamin AOI and one tile of the district,
+then prints the estimated time and openEO credits of the full district and stops.
+A district whose estimate exceeds config.C4_MAX_DISTRICT_MINUTES is refused unless
+--allow-long. Non-interactive by default: openEO uses client credentials or the
+stored refresh token and never prompts; --interactive allows a browser login.
+--aoi runs the same product on one AOI file instead of a district (used for the
+minimum-patch comparison).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import math
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import config
+from .errors import PipelineError
+
+log = logging.getLogger("pipeline.challenge")
+ASSUMED_PARALLEL_JOBS = 2  # dry-run estimate only; CDSE runs more at once when it can
+
+
+def parse_args(argv=None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(prog="python -m pipeline.challenge", description=__doc__.split("\n\n")[0])
+    where = p.add_mutually_exclusive_group(required=True)
+    where.add_argument("--district", choices=config.C4_DISTRICTS + ("all",))
+    where.add_argument("--aoi", type=Path, help="run on one AOI GeoJSON instead of a district")
+    p.add_argument("--years", default=f"{config.C4_YEARS[0]}-{config.C4_YEARS[1]}", help="first-last, e.g. 2018-2025")
+    p.add_argument("--season", default="/".join(config.C4_SEASON), help="MM-DD/MM-DD composite window (default 07-01/08-31)")
+    p.add_argument("--min-patch-ha", type=float, default=None,
+                   help=f"minimum patch size (default {config.C4_MIN_PATCH_HA}, chosen by the rule in config.py)")
+    p.add_argument("--no-firms", action="store_true", help="do not query NASA FIRMS (firms_checked = false)")
+    p.add_argument("--no-osm", action="store_true", help="do not query OSM roads/protected areas (roads_checked = false)")
+    p.add_argument("--dry-run", action="store_true", help="estimate time and openEO credits of the district, then stop")
+    p.add_argument("--allow-long", action="store_true", help="run even if the dry-run estimate exceeds the time limit")
+    p.add_argument("--out-name", default=None, help="results subfolder (default: district or AOI name)")
+    p.add_argument("--interactive", action="store_true", help="allow an openEO browser login (default: never prompt)")
+    p.add_argument("-v", "--verbose", action="store_true")
+    a = p.parse_args(argv)
+    try:
+        y0, y1 = (int(x) for x in a.years.split("-"))
+    except ValueError:
+        p.error("--years must look like 2018-2025")
+    if not (2017 <= y0 < y1 <= 2026):
+        p.error("--years must lie in 2017-2026 with first < last")
+    a.year_range = (y0, y1)
+    s = a.season.split("/")
+    if len(s) != 2 or not all(len(x) == 5 and x[2] == "-" for x in s):
+        p.error("--season must look like 07-01/08-31")
+    a.season_t = (s[0], s[1])
+    if a.min_patch_ha is None:
+        a.min_patch_ha = config.C4_MIN_PATCH_HA
+    if a.min_patch_ha is None and not a.dry_run:
+        p.error("no default minimum patch size yet (config.C4_MIN_PATCH_HA); pass --min-patch-ha")
+    if a.dry_run and a.aoi is not None:
+        p.error("--dry-run estimates a district; use it with --district")
+    return a
+
+
+# --------------------------------------------------------------------------- dry run
+def _job_numbers(rec: dict) -> dict:
+    u = (rec.get("job") or {}).get("usage") or {}
+    return {"wall_s": rec.get("wall_seconds"), "duration_s": (u.get("duration") or {}).get("value"),
+            "credits": (rec.get("job") or {}).get("costs"), "input_mp": (u.get("input_pixel") or {}).get("value"),
+            "job_id": (rec.get("job") or {}).get("id"), "tiles": rec.get("tiles")}
+
+
+def _record(folder: Path, label: str) -> dict | None:
+    from .c4.composites import _manifest
+
+    recs = [r for r in _manifest(folder)["jobs"] if r.get("label") == label]
+    return recs[-1] if recs else None
+
+
+def _linear(x0, y0, x1, y1, x):
+    """y at x from two points; falls back to proportional scaling from the larger point."""
+    if None in (x0, y0, x1, y1) or x1 <= x0 or y1 < y0:
+        xs, ys = (x1, y1) if (x1 or 0) >= (x0 or 0) else (x0, y0)
+        return ys * x / xs if xs else None
+    slope = (y1 - y0) / (x1 - x0)
+    return y0 + slope * (x - x0)
+
+
+def dry_run(args, district: str) -> dict:
+    import numpy as np
+
+    from .c4 import composites as C
+    from .c4.prepare import area_path, prepare
+    from .c4.series import run_series  # noqa: F401  (import cost is part of the local timing below)
+    from .processing.indices import compute_indices
+
+    y = args.year_range[0]
+    n_years = args.year_range[1] - args.year_range[0] + 1
+    prep_d = prepare(*area_path(district))
+    sample = prepare(config.AOIS_DIR / "uz_test_zaamin.geojson", "aoi")
+    con = None
+
+    def run(prep, fc, label):
+        nonlocal con
+        folder = C.year_dir(prep.area, y, args.season_t)
+        if C.missing_features(folder, fc):
+            con = con or C.connect(not args.interactive)
+            C.fetch_year(con, prep.area, fc, y, args.season_t, folder, label=label)
+        rec = _record(folder, label) or (C._manifest(folder)["jobs"] or [None])[-1]
+        return folder, rec
+
+    _, rec_a = run(sample, sample.features, "dry-run sample")
+    k = int(round(config.C4_DOMAIN_CELL_M / prep_d.area.grid.pixel_size))
+    cells_of = {}
+    for t in prep_d.tiles:
+        r0, c0 = t.row0 // k, t.col0 // k
+        cells_of[t.tile_id] = int(prep_d.cells[r0:r0 + t.height // k, c0:c0 + t.width // k].sum())
+    tile_b = max(prep_d.tiles, key=lambda t: cells_of[t.tile_id])
+    fc_b = {"type": "FeatureCollection",
+            "features": [f for f in prep_d.features["features"] if f["properties"]["tile_id"] == tile_b.tile_id]}
+    folder_b, rec_b = run(prep_d, fc_b, "dry-run tile")
+    a, b = _job_numbers(rec_a), _job_numbers(rec_b)
+    cells_total = int(prep_d.cells.sum())
+    mp_per_cell = b["input_mp"] / cells_of[tile_b.tile_id]
+    mp_year = mp_per_cell * cells_total
+    dur_job = _linear(a["input_mp"], a["duration_s"], b["input_mp"], b["duration_s"], mp_year)
+    wall_job = _linear(a["input_mp"], a["wall_s"], b["input_mp"], b["wall_s"], mp_year)
+    cred_job = _linear(a["input_mp"], a["credits"], b["input_mp"], b["credits"], mp_year)
+    cred_prop = b["credits"] * mp_year / b["input_mp"]  # proportional upper bound from the tile
+    # local processing: read + indices of the calibration tile, scaled to tiles x years
+    res_b = C.load_year(folder_b, y)
+    t0 = time.perf_counter()
+    bands, _ = C.read_tile(res_b, tile_b, prep_d.area.grid)
+    compute_indices(bands)
+    t_tile = time.perf_counter() - t0
+    local_min = t_tile * len(prep_d.tiles) * n_years * 3 / 60  # x3: pairs, outputs, layers re-read
+    rounds = math.ceil(n_years / ASSUMED_PARALLEL_JOBS)
+    total_min = rounds * (wall_job or 0) / 60 + local_min
+    est = {
+        "district": district, "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "years": n_years, "season": list(args.season_t),
+        "domain_km2": round(prep_d.domain_km2, 1), "domain_cells": cells_total, "tiles": len(prep_d.tiles),
+        "sample_uz_test_zaamin": a, "calibration_tile": {"tile_id": tile_b.tile_id, "cells": cells_of[tile_b.tile_id], **b},
+        "input_mp_per_year": round(mp_year, 1),
+        "per_year_job": {"duration_s": round(dur_job or 0), "wall_s": round(wall_job or 0),
+                         "credits": round(cred_job or 0, 1), "credits_proportional": round(cred_prop, 1)},
+        "assumed_parallel_jobs": ASSUMED_PARALLEL_JOBS,
+        "estimate": {"openeo_minutes": round(rounds * (wall_job or 0) / 60, 1), "local_minutes": round(local_min, 1),
+                     "total_minutes": round(total_min, 1),
+                     "credits": round(n_years * (cred_job or 0), 1),
+                     "credits_upper": round(n_years * max(cred_job or 0, cred_prop), 1)},
+        "limit_minutes": config.C4_MAX_DISTRICT_MINUTES,
+        "method": "per-year job time and credits interpolated linearly in input megapixels between the "
+                  "uz_test_zaamin job and one district tile; input megapixels scale with domain cells; "
+                  f"{ASSUMED_PARALLEL_JOBS} jobs assumed at once; local time from reading one tile, x3.",
+    }
+    est["over_limit"] = total_min > config.C4_MAX_DISTRICT_MINUTES
+    out = config.C4_RESULTS_DIR / district
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "dry_run.json").write_text(json.dumps(est, indent=1), encoding="utf-8")
+    e = est["estimate"]
+    print(f"\nDry run for {district} ({n_years} years, domain {est['domain_km2']} km2 in {len(prep_d.tiles)} tiles)")
+    print(f"  sample uz_test_zaamin {y}: {a['input_mp']} MP, {a['duration_s']} s on the backend, "
+          f"{a['wall_s']} s wall, {a['credits']} credits")
+    print(f"  district tile {tile_b.tile_id} {y}: {b['input_mp']} MP, {b['duration_s']} s on the backend, "
+          f"{b['wall_s']} s wall, {b['credits']} credits")
+    print(f"  per year: ~{mp_year:.0f} MP -> ~{(wall_job or 0) / 60:.1f} min wall, ~{cred_job or 0:.0f} credits "
+          f"(proportional bound {cred_prop:.0f})")
+    print(f"  estimate: openEO {e['openeo_minutes']} min + local {e['local_minutes']} min = {e['total_minutes']} min; "
+          f"credits ~{e['credits']} (up to {e['credits_upper']})")
+    print("  OVER the limit of %g min: not starting the district." % config.C4_MAX_DISTRICT_MINUTES
+          if est["over_limit"] else "  within the limit of %g min." % config.C4_MAX_DISTRICT_MINUTES)
+    _ = np  # keep the import local to the dry run
+    return est
+
+
+# --------------------------------------------------------------------------- full run
+def _series_key(args, comps) -> dict:
+    jobs = {y: sorted(f["file"] for f in r.meta["files"]) for y, r in comps.items()}
+    return {"min_patch_ha": args.min_patch_ha, "threshold": config.DNDVI_THRESHOLD, "season": list(args.season_t),
+            "years": list(args.year_range), "files": {str(k): v for k, v in jobs.items()}, "version": 1}
+
+
+def _load_series(out: Path, key: dict, pairs):
+    import numpy as np
+    import rasterio
+
+    from .c4.series import Series
+
+    meta = out / "series_meta.json"
+    if not meta.exists():
+        return None
+    m = json.loads(meta.read_text(encoding="utf-8"))
+    if m.get("key") != key:
+        return None
+    arrs = {}
+    for name in ("raw", "decidable", "loss"):
+        with rasterio.open(out / f"pairs_{name}.tif") as src:
+            arrs[name] = src.read(1)
+    npz = np.load(out / "series_values.npz")
+    values = {p.idx: (npz[f"f{p.idx}"], npz[f"d{p.idx}"], npz[f"n{p.idx}"]) for p in pairs}
+    return Series(pairs, arrs["raw"], arrs["decidable"], arrs["loss"], key["min_patch_ha"], key["threshold"], values,
+                  {int(k): v for k, v in m["plausibility"].items()}, {int(k): v for k, v in m["clear_obs"].items()})
+
+
+def _save_series(out: Path, key: dict, s, grid) -> None:
+    import numpy as np
+
+    from .raster_io import write_geotiff
+
+    desc = "bit i = pair " + ", ".join(f"{p.idx}: {p.pair_id}" for p in s.pairs)
+    for name, arr in (("raw", s.raw), ("decidable", s.decidable), ("loss", s.loss)):
+        write_geotiff(out / f"pairs_{name}.tif", [arr], grid, names=[f"pairs_{name}"], tags={"bits": desc})
+    np.savez_compressed(out / "series_values.npz", **{f"{k}{p.idx}": v for p in s.pairs
+                                                     for k, v in zip("fdn", s.values[p.idx])})
+    (out / "series_meta.json").write_text(json.dumps(
+        {"key": key, "pairs": [p.__dict__ for p in s.pairs], "bits": desc,
+         "plausibility": s.plausibility, "clear_obs": s.clear_obs}, indent=1), encoding="utf-8")
+
+
+def run_area(args, path: Path, kind: str, out_name: str) -> dict:
+    import numpy as np
+
+    from .c4 import ancillary
+    from .c4.composites import fetch_years, season_period
+    from .c4.dating import date_loss, make_pairs
+    from .c4.outputs import (Context, dated_layer, feature_errors, period_layer, summary_rows, write_layers,
+                             write_rasters, write_summary)
+    from .c4.prepare import prepare
+    from .c4.series import run_series
+    from .result import build_result, shape_errors
+
+    t_start = time.perf_counter()
+    timings = {}
+    out = config.C4_RESULTS_DIR / out_name
+    out.mkdir(parents=True, exist_ok=True)
+    if kind == "district" and not args.allow_long:
+        dr = out / "dry_run.json"
+        if not dr.exists():
+            raise PipelineError(f"No dry-run estimate for {out_name}; run with --dry-run first (or --allow-long).")
+        est = json.loads(dr.read_text(encoding="utf-8"))
+        if est.get("over_limit"):
+            raise PipelineError(f"Dry-run estimate for {out_name} is {est['estimate']['total_minutes']} min, over "
+                                f"{config.C4_MAX_DISTRICT_MINUTES:g} min; pass --allow-long to run anyway.")
+    t = time.perf_counter()
+    prep = prepare(path, kind)
+    timings["prepare_s"] = round(time.perf_counter() - t, 1)
+    y0, y1 = args.year_range
+    years = list(range(y0, y1 + 1))
+    pairs = make_pairs(y0, y1)
+    t = time.perf_counter()
+    comps = fetch_years(prep.area, prep.features, years, args.season_t, non_interactive=not args.interactive)
+    timings["composites_s"] = round(time.perf_counter() - t, 1)
+    t = time.perf_counter()
+    key = _series_key(args, comps)
+    series = _load_series(out, key, pairs)
+    if series is None:
+        series = run_series(prep, comps, pairs, args.min_patch_ha)
+        _save_series(out, key, series, prep.area.grid)
+    else:
+        log.info("series: reusing the finished pairs in %s", out)
+    timings["series_s"] = round(time.perf_counter() - t, 1)
+
+    forest_any = prep.forest(2020) | prep.forest(2021)
+    never = forest_any & prep.domain & (series.decidable == 0)
+    lossyear = date_loss(series.loss, pairs, nodata=~prep.area_mask | never)
+    name = prep.area.name if kind == "aoi" else out_name
+
+    t = time.perf_counter()
+    bbox_wgs = prep.area.geometry_wgs84.bounds
+    first, last = season_period(y0, args.season_t), season_period(y1, args.season_t)
+    hotspots = ancillary.firms_hotspots(bbox_wgs, first.start, last.end, prep.area.epsg, enabled=not args.no_firms)
+    roads = ancillary.osm_roads(bbox_wgs, prep.area.epsg, enabled=not args.no_osm)
+    units, unit_note = ([], "OSM disabled") if args.no_osm else ancillary.osm_protected_areas(bbox_wgs, prep.area.epsg)
+    units = [u for u in units if u.geometry_utm.intersects(prep.area.geometry_utm)]
+    timings["ancillary_s"] = round(time.perf_counter() - t, 1)
+
+    t = time.perf_counter()
+    ctx = Context(prep, series, args.season_t, hotspots, roads)
+    long_pair = next((p for p in pairs if p.kind == "period"), None)
+    dated = dated_layer(ctx, lossyear)
+    for f in dated["features"]:
+        f["properties"]["district"] = name
+    long_fc = period_layer(ctx, lossyear, long_pair) if long_pair else {"type": "FeatureCollection", "features": []}
+    for f in long_fc["features"]:
+        f["properties"]["district"] = name
+    bad = [e for f in dated["features"][:2000] + long_fc["features"][:2000] for e in feature_errors(f)]
+    if bad:
+        raise RuntimeError(f"loss GeoJSON does not match its schema: {bad[:5]}")
+    (out / f"loss_{name}.geojson").write_text(json.dumps(dated), encoding="utf-8")
+    long_name = f"loss_{y0}_{y1}_{name}.geojson"
+    (out / long_name).write_text(json.dumps(long_fc), encoding="utf-8")
+    periods_dir = out / "periods"
+    periods_dir.mkdir(exist_ok=True)
+    for p in pairs:
+        if p.kind == "annual":
+            fc = {"type": "FeatureCollection",
+                  "features": [f for f in dated["features"] if f["properties"]["year"] == p.after]}
+            (periods_dir / f"loss_{p.pair_id}.geojson").write_text(json.dumps(fc), encoding="utf-8")
+    rows = summary_rows(dated, long_fc, long_pair, units, unit_note, prep.area.grid)
+    write_summary(out / f"summary_{name}.csv", rows)
+    rasters = write_rasters(out, prep, lossyear, name)
+    url_prefix = f"challenge4/{out_name}"
+    layers, bounds = write_layers(out, ctx, comps, lossyear, url_prefix)
+    timings["outputs_s"] = round(time.perf_counter() - t, 1)
+
+    g = prep.area.grid
+    px_ha = g.pixel_area_m2 / 1e4
+    base = f"{config.LAYERS_URL_PREFIX}/{url_prefix}"
+    periods = []
+    for p in pairs:
+        forest_ha = float(prep.forest(p.mask_year).sum()) * px_ha
+        if p.kind == "annual":
+            loss_ha = float((lossyear == p.after).sum()) * px_ha
+            purl = f"{base}/periods/loss_{p.pair_id}.geojson"
+        else:
+            loss_ha = float(((series.loss >> p.idx) & 1).sum()) * px_ha
+            purl = f"{base}/{long_name}"
+        pb, pa = season_period(p.before, args.season_t).label, season_period(p.after, args.season_t).label
+        periods.append({
+            "id": p.pair_id, "kind": p.kind, "year": p.after if p.kind == "annual" else None,
+            "period_before": pb, "period_after": pa,
+            "forest_mask": f"ESA WorldCover {p.mask_year} {config.WORLDCOVER_VERSIONS[p.mask_year]}",
+            "stats": {"forest_area_ha": round(forest_ha, 2), "loss_area_ha": round(loss_ha, 2),
+                      "loss_percent": round(loss_ha / forest_ha * 100, 3) if forest_ha else 0.0},
+            "layers": {"before_rgb": layers["urls"][f"rgb_{p.before}"], "after_rgb": layers["urls"][f"rgb_{p.after}"],
+                       "loss_mask": layers["urls"][f"loss_{p.pair_id}"], "bounds": bounds},
+            "polygons_url": purl,
+        })
+    top = next(pp for pp in periods if pp["kind"] == "period") if long_pair else periods[-1]
+    polys = {"type": "FeatureCollection", "features": [
+        {**f, "properties": {"area_ha": f["properties"]["area_ha"], "cause": f["properties"]["presumed_cause"],
+                             "became": None, "confidence": None, **f["properties"]}}
+        for f in long_fc["features"]]}
+    credits = sum((j.get("job") or {}).get("costs") or 0 for r in comps.values() for j in r.meta["jobs"])
+    warnings = []
+    if not hotspots.checked:
+        warnings.append(f"Fire hotspots not checked ({hotspots.note}): presumed causes rely on dNBR only.")
+    if not roads.checked:
+        warnings.append(f"Roads not checked ({roads.note}): the logging rule used the shape condition only.")
+    notes = [
+        "presumed_cause is a rule-based guess from spectral change, shape, roads and fire hotspots; no field data.",
+        "Loss year = after-year of the first July-August pair with loss; month is not dated.",
+        "Global tree-cover masks under-detect open juniper (archa) woodland; loss outside the mask is not mapped.",
+        "Terrain shadows on steep north-facing slopes are not corrected.",
+    ]
+    summary = {"by_year": [r for r in rows if r["group"] == "district" and r["presumed_cause"] == "all"],
+               "by_cause": [r for r in rows if r["group"] == "district" and r["year"] == "all"]}
+    extra = {
+        "periods": periods,
+        "area": {"name": name, "kind": kind, "area_km2": round(prep.area.area_km2, 1),
+                 "domain_km2": round(prep.domain_km2, 1), "epsg": g.epsg, "source": prep.area.properties.get("source")},
+        "downloads": {"loss_geojson": f"{base}/loss_{name}.geojson", "loss_period_geojson": f"{base}/{long_name}",
+                      "tree_cover_tif": f"{base}/{rasters['tree_cover'].name}",
+                      "loss_year_tif": f"{base}/{rasters['loss_year'].name}",
+                      "summary_csv": f"{base}/summary_{name}.csv", "loss_year_png": layers["urls"]["loss_year"]},
+        "summary": summary, "legend": {"loss_year": layers["meta"]["legend_loss_year"]}, "notes": notes,
+    }
+    params = {"dndvi_threshold": config.DNDVI_THRESHOLD, "min_patch_ha": args.min_patch_ha,
+              "patch_connectivity": config.PATCH_CONNECTIVITY, "season": "/".join(args.season_t),
+              "forest_mask": "ESA WorldCover 2020 v100 for pairs starting before 2021, 2021 v200 otherwise",
+              "composite": "backend per-pixel median of SCL-clear observations (openEO CDSE)",
+              "scl_invalid_classes": list(config.SCL_INVALID_CLASSES), "layer_pixel_m": layers["meta"]["pixel_m"]}
+    result = build_result(run_id=url_prefix, aoi_id=name, period_before=top["period_before"],
+                          period_after=top["period_after"], forest_area_ha=top["stats"]["forest_area_ha"],
+                          loss_area_ha=top["stats"]["loss_area_ha"], polygons=polys, bounds=bounds,
+                          model_version=config.MODEL_VERSION, model_params=params, warnings=warnings, extra=extra)
+    result["job_id"] = f"challenge4_{out_name}"
+    result["layers"] = top["layers"]
+    if errs := shape_errors(result):
+        raise RuntimeError(f"result.json does not match the contract: {errs[:5]}")
+    (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
+    run_meta = {
+        "area": name, "kind": kind, "years": [y0, y1], "season": list(args.season_t), "min_patch_ha": args.min_patch_ha,
+        "domain_km2": round(prep.domain_km2, 1), "tiles": len(prep.tiles),
+        "openeo": {"jobs": sum(len(r.meta["jobs"]) for r in comps.values()), "credits": credits,
+                   "per_year": {y: [_job_numbers(j) for j in r.meta["jobs"]] for y, r in comps.items()}},
+        "timings": {**timings, "total_s": round(time.perf_counter() - t_start, 1)},
+        "composite_plausibility": series.plausibility, "clear_observations": series.clear_obs,
+        "firms_checked": hotspots.checked, "firms_note": hotspots.note, "roads_checked": roads.checked,
+        "roads_note": roads.note, "forest_units": [u.name for u in units], "forest_units_note": unit_note,
+        "undated_pixels": int((lossyear == config.C4_LOSSYEAR_UNDATED).sum()),
+        "undated_ha": round(float((lossyear == config.C4_LOSSYEAR_UNDATED).sum()) * px_ha, 2),
+        "polygons_dated_layer": len(dated["features"]), "polygons_period_layer": len(long_fc["features"]),
+        "warnings": warnings, "finished_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    (out / "run.json").write_text(json.dumps(run_meta, indent=1), encoding="utf-8")
+    log.info("%s: %d dated polygons, %d in %d-%d, undated %.2f ha; %.1f min, %s openEO credits", name,
+             len(dated["features"]), len(long_fc["features"]), y0, y1, run_meta["undated_ha"],
+             run_meta["timings"]["total_s"] / 60, credits)
+    _ = np
+    return run_meta
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S")
+    for noisy in ("openeo", "rasterio", "urllib3", "fiona", "pyogrio"):
+        logging.getLogger(noisy).setLevel(logging.DEBUG if args.verbose else logging.WARNING)
+    from .c4.prepare import area_path
+
+    try:
+        if args.aoi is not None:
+            path, kind = area_path(aoi=args.aoi)
+            run_area(args, path, kind, args.out_name or f"aoi_{Path(args.aoi).stem}")
+            return 0
+        districts = config.C4_DISTRICTS if args.district == "all" else (args.district,)
+        for d in districts:
+            if args.dry_run:
+                dry_run(args, d)
+            else:
+                run_area(args, *area_path(d), args.out_name or d)
+    except PipelineError as exc:
+        log.error("%s", exc)
+        return 2
+    except KeyboardInterrupt:
+        log.error("interrupted")
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
