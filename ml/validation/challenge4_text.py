@@ -24,6 +24,10 @@ def _f(v, d=3):
     return f"{v:.{d}f}" if isinstance(v, float) else str(v)
 
 
+def _ci(v):
+    return "[" + ", ".join(_f(float(x)) for x in v) + "]" if v else "n/a"
+
+
 def _table(head, rows):
     out = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     out += ["| " + " | ".join(str(c) for c in r) + " |" for r in rows]
@@ -80,6 +84,13 @@ def _patch_section(load) -> str:
     return "\n".join(lines)
 
 
+def _rate(job: dict) -> str:
+    try:
+        return f"{job['wall_s'] / job['input_mp']:.2f}"
+    except (KeyError, TypeError, ZeroDivisionError):
+        return "n/a"
+
+
 def _district_section(load, d: str) -> str:
     run = load(R / d / "run.json")
     dry = load(R / d / "dry_run.json")
@@ -92,7 +103,10 @@ def _district_section(load, d: str) -> str:
                      f"~{e2.get('credits')} credits (limit {dry['limit_minutes']:g} min; {dry['assumed_parallel_jobs']} "
                      "jobs at once). Calibration jobs: uz_test_zaamin "
                      f"{dry['sample_uz_test_zaamin']['duration_s']} s / {dry['sample_uz_test_zaamin']['credits']} credits, "
-                     f"district tile {dry['calibration_tile']['duration_s']} s / {dry['calibration_tile']['credits']} credits.")
+                     f"district tile {dry['calibration_tile']['duration_s']} s / {dry['calibration_tile']['credits']} credits. "
+                     "The estimate extrapolates from these two jobs; backend time per input megapixel varies "
+                     f"between jobs (here {_rate(dry['sample_uz_test_zaamin'])} and {_rate(dry['calibration_tile'])} "
+                     "s/MP of wall time), so it is a rough figure.")
         lines.append("")
     if not run:
         lines.append("No district run (the dry-run estimate is over the 60 min limit and no run was started).")
@@ -152,8 +166,8 @@ def _manual_section(load, zaamin_ref: Path | None) -> str:
             "was made for the stage 1/2 run, not for the July-August Challenge 4 maps, and its labels are not "
             "re-scored against them). Numbers as produced by `validation.reference_points` in the review-fix "
             f"session (file `{zaamin_ref.name}`, {stamp}), not recomputed: {ref['points_used']} points used "
-            f"({ref['excluded_unsure']} unsure); threshold precision {_f(thr['precision'])} {thr['precision_ci']}, "
-            f"recall {_f(thr['recall'])} {thr['recall_ci']}, F1 {_f(thr['f1'])} {thr['f1_ci']} (95 % intervals; "
+            f"({ref['excluded_unsure']} unsure); threshold precision {_f(thr['precision'])} {_ci(thr['precision_ci'])}, "
+            f"recall {_f(thr['recall'])} {_ci(thr['recall_ci'])}, F1 {_f(thr['f1'])} {_ci(thr['f1_ci'])} (95 % intervals; "
             "precision is the headline, recall is poorly constrained; second interpreter and adjudicator: Claude, "
             "see Level 1 above). This is an AOI of 16 km2 inside the Zaamin district, not the district.")
     else:
