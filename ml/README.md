@@ -158,7 +158,9 @@ reference rasters per grid), so reruns do not download again.
   properties, `cause` = presumed cause instead of null, and `periods`, `area`,
   `downloads`, `summary`, `legend`, `notes`. A 1.0 reader that ignores unknown keys
   reads a 1.1 document unchanged. Examples: `docs/examples/result_v1.0.json`,
-  `docs/examples/result_v1.1_challenge4.json`; checker: `pipeline.result.shape_errors`.
+  `docs/examples/result_v1.1_challenge4_annual.json` (all pairs, `uz_control_ugam`),
+  `docs/examples/result_v1.1_challenge4.json` (Zaamin, 2018->2025 only); checker: `pipeline.result.shape_errors`.
+  Both are real results with the polygon list cut to 3.
 
 **Version 1.1 members** (written by `pipeline.challenge`; `job_id` = `challenge4_<name>`,
 layer and file URLs under `/layers/challenge4/<name>/`):
@@ -251,7 +253,7 @@ a presumption, not a verified cause: no field data.
 | File | Content |
 |---|---|
 | `tree_cover_<d>.tif` | uint8, band 1 = baseline forest mask (WorldCover 2020), band 2 = WorldCover 2021; 1 tree, 0 not, 255 outside the district; EPSG:32642, 10 m |
-| `loss_year_<d>.tif` | uint16: 2019-2025 year of first detection, 1 = undated (only 2018->2025), 0 = no loss, 255 = no data (outside, or forest never observed in both years of a pair) |
+| `loss_year_<d>.tif` | uint16: 2019-2025 year of first detection, 1 = undated (only 2018->2025), 0 = no loss, 255 = no data (outside the district, or tree cover of either WorldCover map that no pair assessed: no clear observation in both years, or tree only in WorldCover 2021 when only pairs starting before 2021 ran, as with `--pairs period`) |
 | `loss_<d>.geojson` | EPSG:4326, one feature per connected region of one loss year: `id, district, year, dating, period_before, period_after, area_ha` (UTM), `presumed_cause, cause_confidence, cause_evidence, mean_dndvi, mean_dnbr` (dNBR = NBR before - after), `firms_count, firms_checked, roads_checked` |
 | `loss_2018_2025_<d>.geojson` | the mandatory pair alone; `year` = most common loss year of its pixels (`dating = majority_of_annual`) or null |
 | `periods/loss_<pair>.geojson` | loss first detected in each annual pair (for period selection) |

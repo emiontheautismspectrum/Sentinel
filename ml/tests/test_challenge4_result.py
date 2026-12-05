@@ -39,11 +39,15 @@ def test_old_example_still_validates():
     assert shape_errors(old) == []
 
 
-def test_v11_example_validates():
-    path = EXAMPLES / "result_v1.1_challenge4.json"
-    if not path.exists():
-        pytest.skip("example written from a real district run")
-    assert shape_errors(json.loads(path.read_text(encoding="utf-8"))) == []
+@pytest.mark.parametrize("name", ["result_v1.1_challenge4.json", "result_v1.1_challenge4_annual.json"])
+def test_v11_examples_validate(name):
+    doc = json.loads((EXAMPLES / name).read_text(encoding="utf-8"))
+    assert doc["schema_version"] == "1.1"
+    assert shape_errors(doc) == []
+    # a 1.0 reader finds every 1.0 key with the 1.0 meaning
+    for k in ("job_id", "aoi_id", "period_before", "period_after", "stats", "polygons", "layers", "model"):
+        assert k in doc
+    assert {p["kind"] for p in doc["periods"]} <= {"annual", "period"}
 
 
 def test_v11_built_document_validates_and_is_a_superset():
