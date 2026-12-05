@@ -54,6 +54,7 @@ FEATURE_FIELDS = {  # name -> allowed JSON types
     "presumed_cause": (str,), "cause_confidence": (str,), "cause_evidence": (str,),
     "mean_dndvi": (float, int, type(None)), "mean_dnbr": (float, int, type(None)),
     "firms_count": (int, type(None)), "firms_checked": (bool,), "roads_checked": (bool,),
+    "mean_dndbi": (float, int, type(None)), "construction_signal": (bool, type(None)),
 }
 DATING_VALUES = ("annual", "undated", "majority_of_annual")
 YEAR_COLOURS = [(255, 237, 160), (254, 217, 118), (254, 178, 76), (253, 141, 60), (252, 78, 42), (227, 26, 28),
@@ -105,20 +106,23 @@ def polygons_of(ids: np.ndarray, grid: Grid) -> dict[int, object]:
     return out
 
 
-def _means(ids: np.ndarray, n: int, pair_of_id: np.ndarray, series: Series) -> tuple[np.ndarray, np.ndarray]:
+def _means(ids: np.ndarray, n: int, pair_of_id: np.ndarray, series: Series) -> tuple[np.ndarray, ...]:
+    """Per region: mean dNDVI, mean dNBR and mean dNDBI (NaN where not stored); NaN pixels are skipped."""
     flat = np.flatnonzero(ids)
     id_all = ids.ravel()[flat]
     p_all = pair_of_id[id_all]
-    s_dv, s_nv = np.zeros(n + 1), np.zeros(n + 1)
-    cnt = np.bincount(id_all, minlength=n + 1).astype(float)
+    sums = [np.zeros(n + 1) for _ in range(3)]
+    cnts = [np.zeros(n + 1) for _ in range(3)]
     for p in series.pairs:
         sel = p_all == p.idx
         if sel.any():
-            dv, nv = lookup(series.values[p.idx], flat[sel])
-            s_dv += np.bincount(id_all[sel], weights=dv, minlength=n + 1)
-            s_nv += np.bincount(id_all[sel], weights=np.nan_to_num(nv, nan=0.0), minlength=n + 1)
+            vals = lookup(series.values[p.idx], flat[sel])
+            for k, v in enumerate(vals[:3]):
+                ok = np.isfinite(v)
+                sums[k] += np.bincount(id_all[sel][ok], weights=v[ok], minlength=n + 1)
+                cnts[k] += np.bincount(id_all[sel][ok], minlength=n + 1)
     with np.errstate(invalid="ignore", divide="ignore"):
-        return s_dv / cnt, s_nv / cnt
+        return tuple(s / c for s, c in zip(sums, cnts))
 
 
 @dataclass
@@ -136,14 +140,16 @@ class Context:
         return season_period(p.before, self.season).start, season_period(p.after, self.season).end
 
 
-def _feature(ctx: Context, fid: int, poly, year, dating: str, p: Pair, mdv: float, mnv: float) -> dict:
+def _feature(ctx: Context, fid: int, poly, year, dating: str, p: Pair, mdv: float, mnv: float,
+             mnb: float = float("nan")) -> dict:
     g = ctx.prep.area.grid
     a = area_ha(poly, g.epsg)
     pp = cause_mod.polsby_popper(poly)
     w0, w1 = ctx.window(p)
     fc = count_hotspots(poly, ctx.hotspots, w0, w1, cause_mod.FIRE_HOTSPOT_RADIUS_M)
     rd = ctx.roads.distance(poly)
-    c = cause_mod.classify(float(mdv), None if math.isnan(mnv) else float(mnv), pp, fc, rd)
+    c = cause_mod.classify(float(mdv), None if math.isnan(mnv) else float(mnv), pp, fc, rd,
+                           None if math.isnan(mnb) else float(mnb))
     pb, pa = ctx.periods(p)
     return {
         "type": "Feature", "id": fid, "geometry": poly,
@@ -155,6 +161,8 @@ def _feature(ctx: Context, fid: int, poly, year, dating: str, p: Pair, mdv: floa
             "mean_dndvi": None if math.isnan(mdv) else round(float(mdv), 4),
             "mean_dnbr": None if math.isnan(mnv) else round(float(mnv), 4),
             "firms_count": fc, "firms_checked": ctx.hotspots.checked, "roads_checked": ctx.roads.checked,
+            "mean_dndbi": None if math.isnan(mnb) else round(float(mnb), 4),
+            "construction_signal": c.construction_signal,
         },
     }
 
@@ -176,7 +184,7 @@ def dated_layer(ctx: Context, lossyear: np.ndarray) -> dict:
     ids, vals = label_regions(lossyear, values)
     n = len(vals) - 1
     pair_of = np.array([-1] + [annual[v].idx if v in annual else long_pair.idx for v in vals[1:]], dtype=np.int16)
-    mdv, mnv = _means(ids, n, pair_of, ctx.series)
+    mdv, mnv, mnb = _means(ids, n, pair_of, ctx.series)
     polys = polygons_of(ids, ctx.prep.area.grid)
     del ids
     feats = []
@@ -184,7 +192,7 @@ def dated_layer(ctx: Context, lossyear: np.ndarray) -> dict:
         v = int(vals[i])
         p = annual.get(v, long_pair)
         feats.append(_feature(ctx, 0, polys[i], v if v in annual else None,
-                              "annual" if v in annual else "undated", p, mdv[i], mnv[i]))
+                              "annual" if v in annual else "undated", p, mdv[i], mnv[i], mnb[i]))
     feats.sort(key=lambda f: (-(f["properties"]["year"] or 0), -f["properties"]["area_ha"]))
     for k, f in enumerate(feats, 1):
         f["id"] = f["properties"]["id"] = k
@@ -197,7 +205,7 @@ def period_layer(ctx: Context, lossyear: np.ndarray, p: Pair) -> dict:
     ids, vals = label_regions(m, [True])
     n = len(vals) - 1
     pair_of = np.full(n + 1, p.idx, dtype=np.int16)
-    mdv, mnv = _means(ids, n, pair_of, ctx.series)
+    mdv, mnv, mnb = _means(ids, n, pair_of, ctx.series)
     flat = np.flatnonzero(ids)
     id_all = ids.ravel()[flat]
     yrs = lossyear.ravel()[flat].astype(np.int64)
@@ -212,7 +220,7 @@ def period_layer(ctx: Context, lossyear: np.ndarray, p: Pair) -> dict:
     feats = []
     for i in range(1, n + 1):
         y = int(best[i]) or None
-        feats.append(_feature(ctx, 0, polys[i], y, "majority_of_annual" if y else "undated", p, mdv[i], mnv[i]))
+        feats.append(_feature(ctx, 0, polys[i], y, "majority_of_annual" if y else "undated", p, mdv[i], mnv[i], mnb[i]))
     feats.sort(key=lambda f: -f["properties"]["area_ha"])
     for k, f in enumerate(feats, 1):
         f["id"] = f["properties"]["id"] = k

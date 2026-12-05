@@ -91,6 +91,8 @@ def test_series_cut_across_tiles_mask_years_and_dating(tmp_path):
     assert (ly == 2019).sum() == 60 and (ly == 2022).sum() == 100
     vals = s.values[0]
     assert vals[0].size == 60 and np.all(vals[1] < -0.2) and np.all(vals[2] > 0.27)
+    # dNDBI = NDBI_after - NDBI_before: B11 1500 with B08 3000 -> 2000 gives -0.333 -> -0.143
+    assert len(vals) == 4 and np.allclose(vals[3], (1500 - 2000) / 3500 - (1500 - 3000) / 4500, atol=1e-4)
     assert s.plausibility[2018]["B02"] == pytest.approx(0.03)
     assert not bit(s.decidable, 0)[0, 0] and not bit(s.decidable, 0)[0, 100]  # no observation at tile corners
 

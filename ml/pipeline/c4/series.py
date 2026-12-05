@@ -10,8 +10,9 @@ minimum patch filter sees patches that cross tile edges. The filter keeps
 times the pixel area, which equals the area of its pixel-edged polygon in UTM
 (the rule of postprocess/vectorize.py).
 
-dNDVI and dNBR (NBR_before - NBR_after) of raw loss pixels are kept sparsely
-(flat index + values) for the polygon attributes.
+dNDVI, dNBR (NBR_before - NBR_after) and dNDBI (NDBI_after - NDBI_before, NDBI =
+(B11 - B08) / (B11 + B08)) of raw loss pixels are kept sparsely (flat index + values)
+for the polygon attributes.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from scipy import ndimage
 from .. import config
 from ..errors import PipelineError
 from ..models.threshold import detect_loss
-from ..processing.indices import compute_indices
+from ..processing.indices import compute_indices, normalized_difference
 from .composites import YearResult, read_tile
 from .dating import Pair
 from .prepare import Prepared
@@ -41,7 +42,7 @@ class Series:
     loss: np.ndarray  # uint16 bits: loss after the minimum patch filter
     min_patch_ha: float
     threshold: float
-    values: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]]  # pair idx -> (sorted flat idx, dndvi, dnbr)
+    values: dict[int, tuple[np.ndarray, ...]]  # pair idx -> (sorted flat idx, dndvi, dnbr[, dndbi])
     plausibility: dict[int, dict] = field(default_factory=dict)  # year -> forest medians
     clear_obs: dict[int, dict] = field(default_factory=dict)  # year -> clear-observation stats over the domain
 
@@ -83,11 +84,12 @@ def run_series(prep: Prepared, comps: dict[int, YearResult], pairs: list[Pair], 
         if not dom.any():
             continue
         fa = forest_any[win] & dom
-        ndvi, nbr = {}, {}
+        ndvi, nbr, ndbi = {}, {}, {}
         for y in years:
             bands, count = read_tile(comps[y], tile, g)
             idx = compute_indices(bands)
             ndvi[y], nbr[y] = idx["NDVI"], idx["NBR"]
+            ndbi[y] = normalized_difference(bands["B11"], bands["B08"])
             obs[y][0] += int(fa.sum())
             obs[y][1] += int((fa & (count == 0)).sum())
             obs[y][2] += int(count[fa].sum())
@@ -105,9 +107,11 @@ def run_series(prep: Prepared, comps: dict[int, YearResult], pairs: list[Pair], 
             dec[win] |= (res.decidable.astype(dt) << p.idx)
             if res.loss.any():
                 dnbr = nbr[p.before] - nbr[p.after]
+                dndbi = ndbi[p.after] - ndbi[p.before]
                 sel = res.loss
                 flat = np.ravel_multi_index((rows[sel], cols[sel]), g.shape)
-                sparse[p.idx].append((flat, res.dndvi[sel].astype(np.float32), dnbr[sel].astype(np.float32)))
+                sparse[p.idx].append((flat, res.dndvi[sel].astype(np.float32), dnbr[sel].astype(np.float32),
+                                      dndbi[sel].astype(np.float32)))
         if n_t % 10 == 0 or n_t == len(prep.tiles):
             log.info("series: %d/%d tiles", n_t, len(prep.tiles))
     plaus = {}
@@ -135,20 +139,18 @@ def run_series(prep: Prepared, comps: dict[int, YearResult], pairs: list[Pair], 
     for p in pairs:
         parts = sparse[p.idx]
         if parts:
-            flat = np.concatenate([a for a, _, _ in parts])
-            dv = np.concatenate([b for _, b, _ in parts])
-            nv = np.concatenate([c for _, _, c in parts])
-            order = np.argsort(flat, kind="stable")
-            values[p.idx] = (flat[order], dv[order], nv[order])
+            cols_ = [np.concatenate([part[k] for part in parts]) for k in range(4)]
+            order = np.argsort(cols_[0], kind="stable")
+            values[p.idx] = tuple(c[order] for c in cols_)
         else:
-            values[p.idx] = (np.zeros(0, np.int64), np.zeros(0, np.float32), np.zeros(0, np.float32))
+            values[p.idx] = (np.zeros(0, np.int64),) + tuple(np.zeros(0, np.float32) for _ in range(3))
     return Series(pairs, raw, dec, loss, min_patch_ha, threshold, values, plaus, clear)
 
 
-def lookup(values: tuple[np.ndarray, np.ndarray, np.ndarray], flat: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """dNDVI and dNBR at flat indices (all must be raw loss pixels of the pair)."""
-    idx, dv, nv = values
+def lookup(values: tuple[np.ndarray, ...], flat: np.ndarray) -> tuple[np.ndarray, ...]:
+    """The stored values (dNDVI, dNBR[, dNDBI]) at flat indices (all must be raw loss pixels of the pair)."""
+    idx = values[0]
     pos = np.searchsorted(idx, flat)
     if flat.size and (pos.max() >= idx.size or not np.array_equal(idx[pos], flat)):
         raise RuntimeError("lookup of a pixel that is not raw loss of the pair")
-    return dv[pos], nv[pos]
+    return tuple(v[pos] for v in values[1:])

@@ -252,7 +252,11 @@ pixels found only in 2018->2025 are undated. No month: one composite per year.
 result): fire if mean dNBR >= 0.27 or a FIRMS hotspot within 1 km between the two
 composites; logging if not fire, mean dNDVI <= -0.30 and (Polsby-Popper >= 0.4 or an
 OSM road/track within 200 m); otherwise degradation; plus `cause_confidence` and
-`cause_evidence`. FIRMS needs `FIRMS_MAP_KEY` in `ml/.env`
+`cause_evidence`. Stage 4 (written before any stage-4 output): `construction_signal` =
+mean dNDBI (NDBI = (B11 - B08) / (B11 + B08), after - before) >= 0.10 and an OSM road
+within 200 m; with it and no FIRMS hotspot the cause is logging with evidence
+"clearing/construction", never fire; fire is `medium`/`high` only with a FIRMS
+hotspot, otherwise `low`. FIRMS needs `FIRMS_MAP_KEY` in `ml/.env`
 (https://firms.modaps.eosdis.nasa.gov/api/map_key/); without it, or if FIRMS or
 Overpass fail, the run continues with `firms_checked` / `roads_checked` = false. It is
 a presumption, not a verified cause: no field data.
@@ -263,7 +267,7 @@ a presumption, not a verified cause: no field data.
 |---|---|
 | `tree_cover_<d>.tif` | uint8, band 1 = forest mask of pairs starting before 2021 (WorldCover 2020 + 2021, filtered), band 2 = forest mask of pairs from 2021 (WorldCover 2021, filtered), band 3 = WorldCover 2020 + 2021 tree cover before the filter; 1 forest, 0 not, 255 outside the district; EPSG:32642, 10 m |
 | `loss_year_<d>.tif` | uint16: 2019-2025 year of first detection, 1 = undated (only 2018->2025), 0 = no loss, 255 = no data (outside the district, or tree cover of either WorldCover map that no pair assessed: no clear observation in both years, or tree only in WorldCover 2021 when only pairs starting before 2021 ran, as with `--pairs period`) |
-| `loss_<d>.geojson` | EPSG:4326, one feature per connected region of one loss year: `id, district, year, dating, period_before, period_after, area_ha` (UTM), `presumed_cause, cause_confidence, cause_evidence, mean_dndvi, mean_dnbr` (dNBR = NBR before - after), `firms_count, firms_checked, roads_checked` |
+| `loss_<d>.geojson` | EPSG:4326, one feature per connected region of one loss year: `id, district, year, dating, period_before, period_after, area_ha` (UTM), `presumed_cause, cause_confidence, cause_evidence, mean_dndvi, mean_dnbr` (dNBR = NBR before - after), `firms_count, firms_checked, roads_checked`, and since stage 4 `mean_dndbi, construction_signal` (true / false / null = unknown) |
 | `loss_2018_2025_<d>.geojson` | the mandatory pair alone; `year` = most common loss year of its pixels (`dating = majority_of_annual`) or null |
 | `periods/loss_<pair>.geojson` | loss first detected in each annual pair (for period selection) |
 | `summary_<d>.csv` | area (ha) and polygon count by year x presumed cause, totals, the 2018-2025 pair, per OSM protected area when OSM has one |

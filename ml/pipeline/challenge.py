@@ -302,7 +302,7 @@ def _load_series(out: Path, key: dict, pairs):
         with rasterio.open(out / f"pairs_{name}.tif") as src:
             arrs[name] = src.read(1)
     npz = np.load(out / "series_values.npz")
-    values = {p.idx: (npz[f"f{p.idx}"], npz[f"d{p.idx}"], npz[f"n{p.idx}"]) for p in pairs}
+    values = {p.idx: tuple(npz[f"{k}{p.idx}"] for k in "fdnb" if f"{k}{p.idx}" in npz.files) for p in pairs}
     return Series(pairs, arrs["raw"], arrs["decidable"], arrs["loss"], key["min_patch_ha"], key["threshold"], values,
                   {int(k): v for k, v in m["plausibility"].items()}, {int(k): v for k, v in m["clear_obs"].items()})
 
@@ -317,7 +317,7 @@ def _save_series(out: Path, key: dict, s, grid) -> None:
     for name, arr in (("raw", s.raw), ("decidable", s.decidable), ("loss", s.loss)):
         write_geotiff(out / f"pairs_{name}.tif", [arr], grid, names=[f"pairs_{name}"], tags={"bits": desc})
     np.savez_compressed(out / "series_values.npz", **{f"{k}{p.idx}": v for p in s.pairs
-                                                     for k, v in zip("fdn", s.values[p.idx])})
+                                                     for k, v in zip("fdnb", s.values[p.idx])})
     (out / "series_meta.json").write_text(json.dumps(
         {"key": key, "pairs": [p.__dict__ for p in s.pairs], "bits": desc,
          "plausibility": s.plausibility, "clear_obs": s.clear_obs}, indent=1), encoding="utf-8")

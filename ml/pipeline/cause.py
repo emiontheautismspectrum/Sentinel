@@ -38,6 +38,22 @@ cause_confidence (also pre-declared):
 
 Missing ancillary data never fails: firms_count None counts as "no hotspot" and
 road_distance_m None as "no road", and both are stated in cause_evidence.
+
+Stage 4 changes (written on 2026-12-05 before any stage-4 output; motivated by the
+stage-3 look at the largest polygons, where trees replaced by buildings were labelled
+fire; no threshold fitted to any data):
+- mean_dndbi = mean of NDBI_after - NDBI_before, NDBI = (B11 - B08) / (B11 + B08)
+  (Zha et al. 2003; positive = more bare soil / built surface).
+- construction_signal = mean_dndbi >= CONSTRUCTION_DNDBI_MIN (0.10) AND an OSM road
+  within LOGGING_ROAD_MAX_M (200 m). None (unknown) when OSM was not checked or NDBI is
+  missing.
+- Rule 0 (before rule 1): construction_signal and no FIRMS hotspot (none found, or
+  FIRMS not checked) -> logging, evidence starts with "clearing/construction",
+  confidence medium. It is not fire whatever dNBR says.
+- fire confidence: medium or high needs a FIRMS hotspot. high = hotspot and
+  (dNBR >= 0.27 or dNBR >= 0.66); medium = hotspot and dNBR >= 0.10; low = hotspot
+  with weak dNBR, or dNBR >= 0.27 without any hotspot (FIRMS found none or was not
+  checked).
 """
 
 from __future__ import annotations
@@ -54,6 +70,7 @@ FIRE_HOTSPOT_RADIUS_M = 1000.0
 LOGGING_DNDVI_MAX = -0.30
 LOGGING_PP_MIN = 0.4
 LOGGING_ROAD_MAX_M = 200.0
+CONSTRUCTION_DNDBI_MIN = 0.10
 
 CAUSES = ("fire", "logging", "degradation")
 CONFIDENCES = ("high", "medium", "low")
@@ -64,6 +81,14 @@ class Cause:
     presumed_cause: str
     cause_confidence: str
     cause_evidence: str
+    construction_signal: bool | None = None
+
+
+def construction_signal(mean_dndbi: float | None, road_distance_m: float | None) -> bool | None:
+    """NDBI rose by >= CONSTRUCTION_DNDBI_MIN and a road lies within LOGGING_ROAD_MAX_M; None if unknown."""
+    if road_distance_m is None or mean_dndbi is None or math.isnan(mean_dndbi):
+        return None
+    return bool(mean_dndbi >= CONSTRUCTION_DNDBI_MIN and road_distance_m <= LOGGING_ROAD_MAX_M)
 
 
 def polsby_popper(geom: BaseGeometry) -> float:
@@ -82,9 +107,12 @@ def classify(
     polsby_popper_value: float,
     firms_count: int | None,
     road_distance_m: float | None,
+    mean_dndbi: float | None = None,
 ) -> Cause:
     """Apply the rules of the module docstring to one polygon."""
     dnbr = mean_dnbr if mean_dnbr is not None and not math.isnan(mean_dnbr) else None
+    dndbi = mean_dndbi if mean_dndbi is not None and not math.isnan(mean_dndbi) else None
+    cs = construction_signal(dndbi, road_distance_m)
     firms_checked, roads_checked = firms_count is not None, road_distance_m is not None
     hot = firms_count or 0
     dnbr_fire = dnbr is not None and dnbr >= FIRE_DNBR_MIN
@@ -92,15 +120,24 @@ def classify(
     roads_txt = (f"road {road_distance_m:.0f} m" if roads_checked and math.isfinite(road_distance_m)
                  else "no road found" if roads_checked else "roads not checked")
 
+    dndbi_txt = f"dNDBI {_fmt(dndbi)}" + ("" if dndbi is None else
+                                          f">={CONSTRUCTION_DNDBI_MIN}" if dndbi >= CONSTRUCTION_DNDBI_MIN
+                                          else f"<{CONSTRUCTION_DNDBI_MIN}")
+    if cs and hot == 0:
+        parts = ["clearing/construction", dndbi_txt, roads_txt + f"<={LOGGING_ROAD_MAX_M:.0f} m",
+                 f"dNBR {_fmt(dnbr)}", f"dNDVI {_fmt(mean_dndvi)}", firms_txt]
+        return Cause("logging", "medium", "; ".join(parts), cs)
+
     if dnbr_fire or hot >= 1:
-        parts = [f"dNBR {_fmt(dnbr)}" + (f">={FIRE_DNBR_MIN}" if dnbr_fire else f"<{FIRE_DNBR_MIN}"), firms_txt]
-        if (dnbr_fire and hot >= 1) or (dnbr is not None and dnbr >= FIRE_DNBR_HIGH):
+        parts = [f"dNBR {_fmt(dnbr)}" + (f">={FIRE_DNBR_MIN}" if dnbr_fire else f"<{FIRE_DNBR_MIN}"), firms_txt,
+                 dndbi_txt]
+        if hot >= 1 and (dnbr_fire or (dnbr is not None and dnbr >= FIRE_DNBR_HIGH)):
             conf = "high"
-        elif dnbr_fire or (dnbr is not None and dnbr >= FIRE_DNBR_WEAK):
+        elif hot >= 1 and dnbr is not None and dnbr >= FIRE_DNBR_WEAK:
             conf = "medium"
-        else:
+        else:  # no hotspot (none found or FIRMS not checked), or a hotspot without a burn signal
             conf = "low"
-        return Cause("fire", conf, "; ".join(parts))
+        return Cause("fire", conf, "; ".join(parts), cs)
 
     strong = mean_dndvi <= LOGGING_DNDVI_MAX
     compact = polsby_popper_value >= LOGGING_PP_MIN
@@ -108,8 +145,8 @@ def classify(
     base = [f"dNDVI {_fmt(mean_dndvi)}" + (f"<={LOGGING_DNDVI_MAX}" if strong else f">{LOGGING_DNDVI_MAX}"),
             f"dNBR {_fmt(dnbr)}<{FIRE_DNBR_MIN}",
             f"PP {_fmt(polsby_popper_value)}" + (f">={LOGGING_PP_MIN}" if compact else f"<{LOGGING_PP_MIN}"),
-            roads_txt + (f"<={LOGGING_ROAD_MAX_M:.0f} m" if near_road else ""), firms_txt]
+            roads_txt + (f"<={LOGGING_ROAD_MAX_M:.0f} m" if near_road else ""), firms_txt, dndbi_txt]
     if strong and (compact or near_road):
-        return Cause("logging", "high" if compact and near_road else "medium", "; ".join(base))
+        return Cause("logging", "high" if compact and near_road else "medium", "; ".join(base), cs)
     conf = "low" if (not firms_checked or not roads_checked or strong) else "medium"
-    return Cause("degradation", conf, "; ".join(base))
+    return Cause("degradation", conf, "; ".join(base), cs)

@@ -8,10 +8,13 @@ from shapely.geometry import box
 from pipeline import cause, config
 
 
-def test_fire_by_dnbr_only():
+def test_fire_by_dnbr_only_is_low_without_hotspot():
+    # stage 4: medium/high fire needs a FIRMS hotspot
     c = cause.classify(-0.5, 0.30, 0.2, firms_count=0, road_distance_m=5000)
-    assert c.presumed_cause == "fire" and c.cause_confidence == "medium"
+    assert c.presumed_cause == "fire" and c.cause_confidence == "low"
     assert "dNBR 0.30>=0.27" in c.cause_evidence
+    c = cause.classify(-0.5, 0.80, 0.2, firms_count=None, road_distance_m=5000)  # FIRMS unavailable
+    assert c.presumed_cause == "fire" and c.cause_confidence == "low"
 
 
 def test_fire_by_hotspot_only_without_burn_signal_is_low():
@@ -20,9 +23,10 @@ def test_fire_by_hotspot_only_without_burn_signal_is_low():
     assert "FIRMS 2" in c.cause_evidence
 
 
-def test_fire_high_when_both_or_high_severity():
+def test_fire_confidence_needs_hotspot():
     assert cause.classify(-0.4, 0.3, 0.5, firms_count=1, road_distance_m=10).cause_confidence == "high"
-    assert cause.classify(-0.4, 0.7, 0.5, firms_count=0, road_distance_m=10).cause_confidence == "high"
+    assert cause.classify(-0.4, 0.7, 0.5, firms_count=0, road_distance_m=10).cause_confidence == "low"
+    assert cause.classify(-0.4, 0.15, 0.5, firms_count=2, road_distance_m=10).cause_confidence == "medium"
 
 
 def test_fire_wins_over_logging():
@@ -91,3 +95,43 @@ def test_baseline_mask_year_rule():
     assert config.baseline_mask_year(2021) == 2021
     assert config.baseline_mask_year(2024) == 2021
     assert set(config.WORLDCOVER_URLS) == {2020, 2021}
+
+
+# ---- stage 4: construction signal -------------------------------------------------------
+def test_construction_signal_rule():
+    assert cause.construction_signal(0.12, 150.0) is True
+    assert cause.construction_signal(0.10, 200.0) is True  # both bounds inclusive
+    assert cause.construction_signal(0.09, 150.0) is False
+    assert cause.construction_signal(0.20, 250.0) is False
+    assert cause.construction_signal(0.20, float("inf")) is False  # no road found
+    assert cause.construction_signal(0.20, None) is None  # roads not checked
+    assert cause.construction_signal(None, 50.0) is None
+    assert cause.construction_signal(float("nan"), 50.0) is None
+
+
+def test_construction_overrides_fire_without_hotspot():
+    c = cause.classify(-0.5, 0.45, 0.2, firms_count=0, road_distance_m=80, mean_dndbi=0.15)
+    assert c.presumed_cause == "logging" and c.cause_confidence == "medium" and c.construction_signal is True
+    assert c.cause_evidence.startswith("clearing/construction")
+    c = cause.classify(-0.5, 0.45, 0.2, firms_count=None, road_distance_m=80, mean_dndbi=0.15)  # FIRMS unchecked
+    assert c.presumed_cause == "logging" and "FIRMS not checked" in c.cause_evidence
+
+
+def test_construction_with_hotspot_stays_fire():
+    c = cause.classify(-0.5, 0.45, 0.2, firms_count=1, road_distance_m=80, mean_dndbi=0.15)
+    assert c.presumed_cause == "fire" and c.cause_confidence == "high" and c.construction_signal is True
+
+
+def test_construction_turns_weak_drop_into_clearing():
+    # would be degradation (dNDVI > -0.30), but NDBI rose next to a road
+    c = cause.classify(-0.22, 0.05, 0.1, firms_count=0, road_distance_m=30, mean_dndbi=0.11)
+    assert c.presumed_cause == "logging" and "clearing/construction" in c.cause_evidence
+
+
+def test_no_construction_signal_keeps_old_rules():
+    c = cause.classify(-0.22, 0.05, 0.1, firms_count=0, road_distance_m=30, mean_dndbi=0.05)
+    assert c.presumed_cause == "degradation" and c.construction_signal is False
+    c = cause.classify(-0.5, 0.45, 0.2, firms_count=0, road_distance_m=None, mean_dndbi=0.3)  # roads unchecked
+    assert c.presumed_cause == "fire" and c.construction_signal is None and c.cause_confidence == "low"
+    c = cause.classify(-0.5, 0.1, 0.5, firms_count=0, road_distance_m=1000, mean_dndbi=None)
+    assert c.presumed_cause == "logging" and c.construction_signal is None
