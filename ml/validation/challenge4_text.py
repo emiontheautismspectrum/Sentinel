@@ -541,6 +541,13 @@ def _district_section(load, d: str) -> str:
     return "\n".join(lines)
 
 
+# Label files copied into the repository (docs/validation/labels/<sheet>/) so the section can be rebuilt from git.
+LABELS_DOC_DIR = config.ML_DIR.parent / "docs" / "validation" / "labels"
+# Facts about a label file that the files cannot show (stated by the owner).
+RESTORED = {"c4_bostanlyk_2023_2024": "restored by the owner from a copy taken before the original was deleted "
+                                      "on 2026-12-05"}
+
+
 def _labelled_sheet(sheet_dir: Path, m: dict) -> list[str] | None:
     """Bostanlyk Level 1 from a labelled sheet: final labels, the first interpreter's original labels
     (the final ones, except where label_review_*.csv records her original label), the AI interpreter's
@@ -555,9 +562,25 @@ def _labelled_sheet(sheet_dir: Path, m: dict) -> list[str] | None:
     final, ai = rp.read_labels(final_p), rp.read_labels(ai_p)
     with review_p.open(encoding="utf-8-sig", newline="") as fh:
         review = list(csv.DictReader(fh))
-    first = dict(final)
-    first.update({r["point_id"].strip(): (r["emi_original"] or "").strip() for r in review})
+    from_review = dict(final)
+    from_review.update({r["point_id"].strip(): (r["emi_original"] or "").strip() for r in review})
+    first_p = sheet_dir / f"emi_labels_{aoi}.csv"
+    first = rp.read_labels(first_p) if first_p.exists() else from_review
     ids = [p["id"] for p in m["points"]]
+    try:
+        where = sheet_dir.resolve().relative_to(config.ML_DIR.parent.resolve()).as_posix() + "/"
+    except ValueError:
+        where = f"data/label_sheets/{aoi}/"
+    if first_p.exists():
+        same = all(first.get(i, "") == from_review.get(i, "") for i in ids)
+        first_note = (f"Emi's original labels: `{where}{first_p.name}`"
+                      + (f" ({RESTORED[aoi]})" if aoi in RESTORED else "") + "; it "
+                      + ("matches" if same else "does **not** match")
+                      + f" the emi_original column of `{where}{review_p.name}` on the review points and the final "
+                        "labels elsewhere.")
+    else:
+        first_note = (f"Emi's original labels below are the final labels except at the review points, where "
+                      f"`{where}{review_p.name}` records her original label.")
     stratum = {p["id"]: p["stratum"] for p in m["points"]}
     N = m["stratum_pixels"]
     accept_ai = sum(r["final"].strip() == r["claude_blind"].strip() for r in review)
@@ -620,8 +643,8 @@ def _labelled_sheet(sheet_dir: Path, m: dict) -> list[str] | None:
         + ("The final labels are therefore the AI's labels on every point" if final_is_ai else
            "The final labels differ from the AI's on some points")
         + (f" (Emi left {', '.join(unlabelled_first)} empty)." if unlabelled_first else ".")
-        + " Emi's original labels below are the final labels except at the review points, where "
-        f"`{review_p.name}` records her original label.", "",
+        + f" Final labels: `{where}{final_p.name}`; the AI's blind labels: `{where}{ai_p.name}`; points: "
+        f"`{where}points_{aoi}.json`. " + first_note, "",
         "Points per stratum (final labels; unsure points are excluded from the estimates):", "",
         _table(["Stratum", "Pixels", "Points", "Used (loss + no_loss)", "Loss", "Unsure"], rows), "",
         "Threshold model, stratified design-based estimates (Stehman 2014; `validation.reference_points`), 95 % "
@@ -651,7 +674,9 @@ def _manual_section(load, zaamin_ref: Path | None) -> str:
             "see Level 1 above). This is an AOI of 16 km2 inside the Zaamin district, not the district.")
     else:
         lines.append("Zaamin Level 1 result file not found; see the Level 1 section above.")
-    sheets = sorted(config.LABEL_SHEET_DIR.glob("c4_bostanlyk_*/points_*.json")) or         sorted(config.LABEL_SHEET_DIR.glob("c4_uz_demo_bostanliq_*/points_*.json"))
+    sheets = (sorted(LABELS_DOC_DIR.glob("c4_bostanlyk_*/points_*.json"))  # labelled copies in the repository first
+              or sorted(config.LABEL_SHEET_DIR.glob("c4_bostanlyk_*/points_*.json"))
+              or sorted(config.LABEL_SHEET_DIR.glob("c4_uz_demo_bostanliq_*/points_*.json")))
     if sheets:
         m = load(sheets[-1])
         where = ("the Bostanlyk district run (points spread over the whole forest domain)"

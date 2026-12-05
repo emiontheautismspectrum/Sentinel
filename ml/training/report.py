@@ -516,11 +516,12 @@ LEVEL1_NOTES = {
         "adjudicated_by": "claude",
         "seen_before_labelling": {"claude": ["P001", "P002"]},
         "labelling": ("The second interpreter, Claude, is an AI, not a human. Before labelling it saw the first two "
-                      "records of `points_uz_test_zaamin.json` (P001 and P002, both in the predicted_no_loss "
-                      "stratum, with their stratum and both models' predictions); it labelled the other 98 points "
-                      "blind to strata and model outputs. The disagreements were adjudicated by Claude itself "
-                      "(`labels_uz_test_zaamin.csv`, reasons in `label_review_uz_test_zaamin.csv`), so the final "
-                      "labels are not independent of interpreter 2."),
+                      "records of `docs/validation/labels/uz_test_zaamin/points_uz_test_zaamin.json` (P001 and P002, "
+                      "both in the predicted_no_loss stratum, with their stratum and both models' predictions); it "
+                      "labelled the other 98 points blind to strata and model outputs. The disagreements were "
+                      "adjudicated by Claude itself (`docs/validation/labels/uz_test_zaamin/labels_uz_test_zaamin.csv`, "
+                      "reasons in `docs/validation/labels/uz_test_zaamin/label_review_uz_test_zaamin.csv`), so the "
+                      "final labels are not independent of interpreter 2."),
         "loss_stratum": ("the predicted-loss stratum ({ha:.1f} ha) is a single obvious 2022 burn, mapped as 4 "
                          "adjacent patches within about 1 km, so every loss point in the sample comes from one event"),
     },
@@ -609,7 +610,9 @@ def labelling_block(aoi: str, d: Path, pts: dict | None, ref: dict) -> list[str]
                               for x in LABEL_CATEGORIES])]
     adj = info.get("adjudicated_by")
     same = {k: sum(labs[k].get(i, "") == final.get(i, "") for i in ids) for k in keys}
-    out += ["", f"Final labels (`{ref['labels_csv']}`" + (f", adjudicated by {show.get(adj, adj)}" if adj else "")
+    copy = config.VALIDATION_DOC.parent / "validation" / "labels" / aoi
+    where = f"docs/validation/labels/{aoi}/" if (copy / ref["labels_csv"]).exists() else ""
+    out += ["", f"Final labels (`{where}{ref['labels_csv']}`" + (f", adjudicated by {show.get(adj, adj)}" if adj else "")
             + "): the same as " + ", ".join(f"{show[k]}'s on {same[k]} of {len(ids)} points" for k in keys) + "."]
     # How each interpreter's decided labels sit in the strata, i.e. against the union of both maps.
     strata = sorted({p["stratum"] for p in pts["points"]})
