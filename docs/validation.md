@@ -513,7 +513,7 @@ Share of all mapped loss in 2021 + 2025: raw 0.00, normalised n/a. False-positiv
 
 ### Presumed cause on normalised vs raw dNDVI (deviation from the pre-declaration)
 
-The cause rules were declared on the polygon's mean dNDVI before stage 4. With the background normalisation the published causes apply the unchanged logging rule (mean dNDVI <= -0.3, `pipeline/cause.py`) to the mean dNDVI_rel, the quantity the detection uses. That was not stated before the runs: the adversarial review found it, and it was then declared in `pipeline/config.py` without changing any value. Below, the cause of every published polygon (dated layer) is recomputed with the raw mean (mean dNDVI_rel + the pair's background from run.json, 4 decimals). Fire and clearing/construction do not depend on dNDVI, so only logging vs degradation can change. Given dNDVI_rel, the recomputation reproduces the published cause and confidence of every polygon (count in the last line).
+The cause rules were declared on the polygon's mean dNDVI before stage 4. With the background normalisation the published causes apply the unchanged logging rule (mean dNDVI <= -0.3, `pipeline/cause.py`) to the mean dNDVI_rel, the quantity the detection uses. That was not stated before the runs: the adversarial review found it, and it was then declared in `pipeline/config.py` without changing any value. Below, the cause of every published polygon (dated layer) is recomputed with the raw mean (mean dNDVI_rel + the pair's background from run.json, 4 decimals). Fire and clearing/construction do not depend on dNDVI, so only logging vs degradation can change. The last line counts the polygons whose published cause and confidence the recomputation reproduces from dNDVI_rel (a check of the recomputation); changes are counted against that recomputation.
 
 `zaamin`:
 
@@ -719,8 +719,11 @@ Dynamic World (most frequent label of July-August 2018 = trees) maps substantial
   runs a fire label without a hotspot has confidence low at most, and clearing/construction without FIRMS is low;
   small or low-severity fires are likely labelled degradation or logging.
 - **A hotspot is near in space and long in time.** When FIRMS is checked, one MODIS / VIIRS hotspot within 1 km of
-  the polygon at any time from 1 July of the first year to 31 August of the second (about 14 months; for undated
-  polygons, found only in the 2018->2025 pair, the whole seven years) makes it fire.
+  the polygon at any time between the two composites of its pair makes it fire: in the dated layer
+  (`loss_<district>.geojson`) about 14 months (1 July of the first year to 31 August of the second) for dated
+  polygons and the whole 2018-07-01..2025-08-31 for undated ones; in the 2018->2025 layer
+  (`loss_2018_2025_<district>.geojson`, also the polygons of `result.json`) the whole seven years for every
+  polygon, dated or not. So the same place can be fire in the 2018->2025 layer and not in the dated layer.
   A field or stubble burn next to the forest in that window is enough, so some fire labels may be clearings or
   die-off near a burn; the hotspot dates were not compared with the loss.
 - **Tree cover outside forest.** WorldCover "tree cover" includes orchards, shelterbelts and trees in villages in

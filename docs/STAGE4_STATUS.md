@@ -28,6 +28,13 @@ commit secrets (`ml/.env`); never delete or overwrite without an explicit yes (m
   already DEFLATE + tiled, nothing left out). Vault updated. Not pushed.
 - Open for the owner: label `data/label_sheets/c4_bostanlyk_2023_2024/`; decide whether the logging rule keeps
   dNDVI_rel (published) or raw dNDVI (3 Bostanlyk polygons change, Zaamin none); review and merge.
+- Second review (after the fixes): the docs claim about the FIRMS window was wrong and is corrected (the 2018->2025
+  layer and result.json use the seven-year window for every polygon). Not fixed (code frozen by the owner; the
+  packaged runs are not affected: per-district processes, deliverables older than run.json, FIRMS cache complete):
+  (a) run.json is written last and not removed at run start, so a crashed dirty rerun could leave new deliverables
+  with an old clean run.json; (b) `--district all` reads the commit at the start of each district, not of the
+  process; (c) the FIRMS 3 h deadline is not checked after a refused batch, so an alternating full/free status can
+  loop.
 
 ## Update 20:20 (superseded by the final state above)
 
