@@ -380,8 +380,13 @@ FIRMS_SOURCES = ("MODIS_SP", "VIIRS_SNPP_SP", "VIIRS_NOAA20_SP")
 FIRMS_MAX_DAYS = 5  # the area API accepts 1..5 days per request (answer of 2026-12-05: "Expects [1..5]")
 FIRMS_WORKERS = 4  # parallel requests; the key allows 5000 transactions per 10 minutes
 # One 5-day area request costs about 10 transactions (measured 2026-12-05: 515 requests = 4995), so a
-# district (3 sources x ~524 requests) needs about three 10-minute windows. On "Exceeding allowed
-# transaction limit" a request waits FIRMS_LIMIT_WAIT_S and retries, for at most FIRMS_LIMIT_MAX_WAIT_S.
+# district (3 sources x ~524 requests) needs about three 10-minute windows. Requests go in batches that fit
+# the free transactions of the key status (FIRMS_STATUS_URL); while none are free the fetch waits
+# FIRMS_LIMIT_WAIT_S between status checks (no data requests), for at most FIRMS_LIMIT_MAX_WAIT_S.
+# Retrying data requests while over the limit keeps the key over it (and FIRMS then answers "Invalid MAP_KEY").
+FIRMS_STATUS_URL = "https://firms.modaps.eosdis.nasa.gov/mapserver/mapkey_status/?MAP_KEY={key}"
+FIRMS_COST_PER_REQUEST = 10
+FIRMS_MARGIN = 100
 FIRMS_LIMIT_WAIT_S = 60.0
 FIRMS_LIMIT_MAX_WAIT_S = 3 * 3600.0
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"

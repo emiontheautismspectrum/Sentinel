@@ -172,7 +172,15 @@ def test_firms_chunks_of_five_days_and_errors_without_key(tmp_path, monkeypatch)
         def __init__(self, status, text):
             self.status_code, self.text = status, text
 
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"current_transactions": 0, "transaction_limit": 5000}
+
     def fake_get(url, timeout, headers):
+        if "mapkey_status" in url:
+            return Resp(200, "{}")
         calls.append(url)
         if "/BAD/" in url:
             return Resp(400, "Invalid day range. Expects [1..5]. secretkey123")
@@ -199,17 +207,32 @@ def test_firms_waits_for_the_transaction_window(tmp_path, monkeypatch):
 
     from pipeline.c4 import ancillary
 
-    answers = iter([(400, "Exceeding allowed transaction limit."), (400, "Exceeding allowed transaction limit."),
-                    (200, "latitude,longitude,acq_date\n")])
+    status = iter([4990, 4990, 0, 0])  # full, full, then free
+    data = iter([(400, "Exceeding allowed transaction limit."), (200, "latitude,longitude,acq_date\n"),
+                 (200, "latitude,longitude,acq_date\n")])
+    sent = []
 
     class Resp:
-        def __init__(self, status, text):
-            self.status_code, self.text = status, text
+        def __init__(self, status, text, js=None):
+            self.status_code, self.text, self._js = status, text, js
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self._js
+
+    def fake_get(url, timeout, headers):
+        if "mapkey_status" in url:
+            return Resp(200, "", {"current_transactions": next(status), "transaction_limit": 5000})
+        sent.append(url)
+        return Resp(*next(data))
 
     monkeypatch.setenv("FIRMS_MAP_KEY", "k")
-    monkeypatch.setattr(ancillary.requests, "get", lambda url, timeout, headers: Resp(*next(answers)))
+    monkeypatch.setattr(ancillary.requests, "get", fake_get)
     monkeypatch.setattr(ancillary.time, "sleep", lambda s: None)
     monkeypatch.setattr(config, "FIRMS_SOURCES", ("MODIS_SP",))
-    hs = ancillary.firms_hotspots((68.0, 39.5, 68.9, 40.1), date(2020, 7, 1), date(2020, 7, 3), 32642,
+    monkeypatch.setattr(config, "FIRMS_WORKERS", 1)
+    hs = ancillary.firms_hotspots((68.0, 39.5, 68.9, 40.1), date(2020, 7, 1), date(2020, 7, 10), 32642,
                                   cache_dir=tmp_path)
-    assert hs.checked and hs.points_utm == []
+    assert hs.checked and len(sent) == 3  # no data request while the key was full; the refused one repeated

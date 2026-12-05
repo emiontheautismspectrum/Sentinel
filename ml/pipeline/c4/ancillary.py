@@ -47,6 +47,74 @@ def _bbox_str(bbox_wgs84) -> str:
     return f"{w:.4f},{s:.4f},{e:.4f},{n:.4f}"
 
 
+class _FirmsLimit(Exception):
+    """FIRMS refused a request because the key is over its transaction limit."""
+
+
+def _firms_status(key: str) -> tuple[int, int]:
+    """(current transactions, limit) of the key; the status call itself is not a data request."""
+    r = requests.get(config.FIRMS_STATUS_URL.format(key=key), timeout=60, headers={"User-Agent": USER_AGENT})
+    r.raise_for_status()
+    d = r.json()
+    return int(d.get("current_transactions") or 0), int(d.get("transaction_limit") or 0)
+
+
+def _fetch_within_budget(key: str, todo: list, fetch) -> None:
+    """Run fetch(chunk) for every chunk, in batches that fit the key's free transactions.
+
+    Before each batch the key status is read; while fewer than FIRMS_COST_PER_REQUEST x 1
+    transactions (plus FIRMS_MARGIN) are free, wait FIRMS_LIMIT_WAIT_S without sending data
+    requests. A batch stops at its first error (unstarted requests are cancelled). A refusal
+    for the limit puts the batch's unfinished chunks back; a refusal while the status shows
+    free transactions, three times in a row, means the key itself is invalid.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    deadline = time.monotonic() + config.FIRMS_LIMIT_MAX_WAIT_S
+    refused_with_room, said = 0, False
+    while todo:
+        cur, lim = _firms_status(key)
+        room = int((lim - cur - config.FIRMS_MARGIN) // config.FIRMS_COST_PER_REQUEST)
+        if room <= 0:
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"FIRMS transaction limit: still {cur} of {lim} used after waiting")
+            if not said:
+                log.info("FIRMS: %d of %d transactions used; waiting for the 10-minute window (%d requests left)",
+                         cur, lim, len(todo))
+                said = True
+            time.sleep(config.FIRMS_LIMIT_WAIT_S)
+            continue
+        said = False
+        batch, rest = todo[:room], todo[room:]
+        done = set()
+        limited = False
+        with ThreadPoolExecutor(max_workers=config.FIRMS_WORKERS) as ex:
+            futs = {ex.submit(fetch, c): c for c in batch}
+            try:
+                for f in futs:
+                    f.result()
+                    done.add(futs[f])
+            except _FirmsLimit:
+                limited = True
+            finally:
+                for f in futs:
+                    f.cancel()
+            for f in futs:  # requests that were already running when the first error came
+                if f.done() and not f.cancelled() and f.exception() is None:
+                    done.add(futs[f])
+        todo = [c for c in batch if c not in done] + rest
+        if limited:
+            refused_with_room += 1
+            if refused_with_room >= 3:
+                raise RuntimeError("FIRMS refused requests three times although the key status shows free "
+                                   "transactions: Invalid MAP_KEY")
+            log.info("FIRMS refused a request (limit); %d requests left", len(todo))
+            time.sleep(config.FIRMS_LIMIT_WAIT_S)
+        else:
+            refused_with_room = 0
+        log.info("FIRMS: %d requests left", len(todo))
+
+
 def firms_hotspots(bbox_wgs84, start: date, end: date, epsg: int, enabled: bool = True,
                    cache_dir: Path = config.C4_CACHE_DIR) -> Hotspots:
     """MODIS + VIIRS hotspots in the bbox between start and end (inclusive)."""
@@ -69,36 +137,29 @@ def firms_hotspots(bbox_wgs84, start: date, end: date, epsg: int, enabled: bool 
             chunks.append((source, day, days))
             day += timedelta(days=days)
 
-    def fetch(chunk) -> str:
+    def cache_of(chunk) -> Path:
         source, day, days = chunk
-        cache = folder / f"{source}_{day.isoformat()}_{days}.csv"
-        if cache.exists():
-            return cache.read_text(encoding="utf-8")
+        return folder / f"{source}_{day.isoformat()}_{days}.csv"
+
+    def fetch(chunk) -> None:
+        source, day, days = chunk
         url = config.FIRMS_AREA_URL.format(key=key, source=source, area=area, days=days, date=day.isoformat())
-        waited = 0.0
-        while True:
-            r = requests.get(url, timeout=120, headers={"User-Agent": USER_AGENT})
-            if "transaction limit" not in r.text.lower() or waited >= config.FIRMS_LIMIT_MAX_WAIT_S:
-                break
-            if waited == 0.0:
-                log.info("FIRMS transaction limit reached at %s %s; waiting for the 10-minute window", source, day)
-            time.sleep(config.FIRMS_LIMIT_WAIT_S)
-            waited += config.FIRMS_LIMIT_WAIT_S
-        if r.status_code == 200 and r.text.lower().startswith("latitude"):
+        r = requests.get(url, timeout=120, headers={"User-Agent": USER_AGENT})
+        low = r.text.lower()
+        if r.status_code == 200 and low.startswith("latitude"):
             text = r.text
         elif r.status_code == 200 and r.text.strip() == "":
             text = ""
+        elif "transaction limit" in low or "invalid map_key" in low:
+            raise _FirmsLimit(f"{source} {day}")  # a key over its limit is also answered "Invalid MAP_KEY"
         else:  # the API explains errors in plain text; the key never appears in it, but redact anyway
             why = " ".join(r.text.replace(key, "***").split())[:120]
             raise RuntimeError(f"{source} {day}: HTTP {r.status_code}: {why or 'unexpected answer'}")
-        cache.write_text(text, encoding="utf-8")
-        return text
+        cache_of(chunk).write_text(text, encoding="utf-8")
 
     try:
-        from concurrent.futures import ThreadPoolExecutor
-
-        with ThreadPoolExecutor(max_workers=config.FIRMS_WORKERS) as ex:
-            texts = list(ex.map(fetch, chunks))
+        _fetch_within_budget(key, [c for c in chunks if not cache_of(c).exists()], fetch)
+        texts = [cache_of(c).read_text(encoding="utf-8") for c in chunks]
         for text in texts:
             for row in csv.DictReader(io.StringIO(text)):
                 d = date.fromisoformat(row["acq_date"])
