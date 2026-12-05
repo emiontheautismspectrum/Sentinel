@@ -196,6 +196,10 @@ python -m validation.challenge4 hansen --district zaamin            # accuracy v
 python -m validation.challenge4 label-sheet --district bostanlyk    # blank sheet for manual labels
 python -m validation.c4_archa --district all                        # Dynamic World vs WorldCover check
 python -m validation.c4_context --run zaamin                         # land cover around each loss polygon
+python -m validation.c4_mask_effect --district all                   # what the forest-context filter removes
+python -m validation.c4_radiometry --district all                    # yearly composite medians over stable forest
+python -m pipeline.challenge --district zaamin --no-forest-filter --out-name zaamin_nofilter   # comparison run
+python -m validation.challenge4 hansen --district zaamin --common-with zaamin_nofilter   # before/after, same domain
 python -m validation.challenge4 report                              # "Challenge 4" section of docs/validation.md
 ```
 

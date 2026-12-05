@@ -94,7 +94,15 @@ def tolerant_tiled(pred: np.ndarray, ref: np.ndarray, domain: np.ndarray, tiles,
     return _tolerant_from_counts(tol_m, pm, n_p, rm, n_r)
 
 
-def hansen_eval(name: str, kind: str = "district", aoi: Path | None = None) -> dict:
+def hansen_eval(name: str, kind: str = "district", aoi: Path | None = None, district: str | None = None,
+                common_with: str | None = None) -> dict:
+    """Hansen agreement of the run folder `name` per pair, on the run's own domain.
+
+    common_with: another run of the same area and pairs made with --no-forest-filter; each
+    pair then also gets "common_domain" metrics of THIS run's map on that run's decidable
+    domain (unfiltered tree cover), so maps with and without the filter are scored
+    against the same Hansen pixels.
+    """
     from pipeline.c4.composites import season_period
     from pipeline.c4.dating import bit
     from pipeline.c4.prepare import area_path, prepare
@@ -103,7 +111,15 @@ def hansen_eval(name: str, kind: str = "district", aoi: Path | None = None) -> d
     out = _run_dir(name)
     pairs, meta = _pairs(out)
     season = tuple(meta["key"]["season"])
-    path, kind = area_path(district=name) if aoi is None else area_path(aoi=aoi)
+    path, kind = area_path(district=district or name) if aoi is None else area_path(aoi=aoi)
+    dec_c = None
+    if common_with:
+        meta_c = json.loads((_run_dir(common_with) / "series_meta.json").read_text(encoding="utf-8"))
+        if meta_c["pairs"] != meta["pairs"]:
+            raise PipelineError(f"{common_with} has other pairs than {name}")
+        if (meta_c["key"].get("forest_mask") or {}).get("filter", False):
+            raise PipelineError(f"{common_with} is not a --no-forest-filter run")
+        dec_c = _read(_run_dir(common_with) / "pairs_decidable.tif")
     prep = prepare(path, kind)
     g = prep.area.grid
     loss, dec = _read(out / "pairs_loss.tif"), _read(out / "pairs_decidable.tif")
@@ -131,6 +147,15 @@ def hansen_eval(name: str, kind: str = "district", aoi: Path | None = None) -> d
             "strict": {"confusion_matrix": cm, **scores(cm)},
             "tolerant": tolerant_tiled(pred, ref, domain, prep.tiles, g.pixel_size),
         })
+        if dec_c is not None:
+            dom_c = prep.domain & bit(dec_c, p.idx)
+            cm_c = confusion(pred, ref, dom_c)
+            rows[-1]["common_domain"] = {
+                "run": common_with, "domain_ha": round(float(dom_c.sum()) * px_ha, 1),
+                "pipeline_loss_ha": round(float((pred & dom_c).sum()) * px_ha, 2),
+                "hansen_loss_ha": round(float((ref & dom_c).sum()) * px_ha, 2),
+                "strict": {"confusion_matrix": cm_c, **scores(cm_c)},
+                "tolerant": tolerant_tiled(pred, ref, dom_c, prep.tiles, g.pixel_size)}
     res = {"area": name, "hansen_version": hansen.version, "hansen_access": hansen.access,
            "min_patch_ha": meta["key"]["min_patch_ha"], "season": list(season), "pairs": rows,
            "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -282,8 +307,11 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     h = sub.add_parser("hansen")
     h.add_argument("--district", choices=config.C4_DISTRICTS + ("all",))
-    h.add_argument("--run", help="results subfolder of an --aoi run (e.g. aoi_uz_control_ugam)")
+    h.add_argument("--run", help="results subfolder of another run (with --aoi, or --district for a district run "
+                                 "under another name, e.g. zaamin_nofilter)")
     h.add_argument("--aoi", type=Path, help="AOI file of that run")
+    h.add_argument("--common-with", default=None,
+                   help="a --no-forest-filter run of the same area: also score on its (unfiltered) domain")
     s = sub.add_parser("label-sheet")
     s.add_argument("--district", choices=config.C4_DISTRICTS)
     s.add_argument("--run", help="results subfolder of an --aoi run (e.g. patch_0.1_uz_demo_bostanliq)")
@@ -297,10 +325,15 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     try:
         if a.cmd == "hansen":
+            if a.district == "all" and (a.run or a.common_with):
+                ap.error("--district all cannot be combined with --run or --common-with")
+            if a.run and bool(a.district) == bool(a.aoi):
+                ap.error("--run needs exactly one of --aoi or --district")
             if a.run:
-                res = [hansen_eval(a.run, aoi=a.aoi)]
+                res = [hansen_eval(a.run, aoi=a.aoi, district=a.district, common_with=a.common_with)]
             else:
-                res = [hansen_eval(d) for d in (config.C4_DISTRICTS if a.district == "all" else (a.district,))]
+                res = [hansen_eval(d, common_with=a.common_with)
+                       for d in (config.C4_DISTRICTS if a.district == "all" else (a.district,))]
             for r in res:
                 print(f"{r['area']} vs Hansen {r['hansen_version']} (min patch {r['min_patch_ha']} ha):")
                 for p in r["pairs"]:
