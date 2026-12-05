@@ -152,7 +152,9 @@ def estimate(points: list[dict], labels: dict[str, str], N: dict[str, int], leve
     # One set of resamples for both models: the F1 difference is a paired comparison.
     resamples = [{h: rng.integers(0, len(by_h[h]), len(by_h[h])) for h in strata} for _ in range(bootstrap)]
     boot_by_model: dict[str, list[float | None]] = {}
-    for model, key in MODELS.items():
+    # Sheets of one model (Challenge 4 district sheets) carry only pred_threshold.
+    present = {model: key for model, key in MODELS.items() if all(p.get(key) is not None for p in used)}
+    for model, key in present.items():
         m = {h: np.array([p[key] for p in by_h[h]], float) for h in strata}
         my = {h: m[h] * y[h] for h in strata}
         p_est, p_var = _ratio_estimate(my, m, N)
@@ -184,6 +186,8 @@ def estimate(points: list[dict], labels: dict[str, str], N: dict[str, int], leve
             "ci_notes": {k: v for k, v in notes.items() if v},
             "mapped_loss_points": n_mapped,
         }
+    if set(present) != set(MODELS):
+        return out
     a, b = out["models"]["rf"]["f1"], out["models"]["threshold"]["f1"]
     diffs = [x - y_ for x, y_ in zip(boot_by_model["rf"], boot_by_model["threshold"]) if x is not None and y_ is not None]
     delta = {"estimate": None if a is None or b is None else round(a - b, 4), "ci": None, "resamples_used": len(diffs)}

@@ -211,11 +211,12 @@ def fetch_year(con, area: StudyArea, features_fc: dict, year: int, season: tuple
     job = None
     try:
         cube = build_cube(con, area, bbox_of(todo, area.epsg), period, fc)
-        job = cube.create_job(out_format="GTiff", title=f"sentinel-c4 {area.name} {period.label} {label}".strip(),
-                              sample_by_feature=True, feature_id_property="tile_id",
-                              filename_prefix=f"c4_{area.name}_{year}")
+        job = _retry_429(lambda: cube.create_job(
+            out_format="GTiff", title=f"sentinel-c4 {area.name} {period.label} {label}".strip(), validate=False,
+            sample_by_feature=True, feature_id_property="tile_id", filename_prefix=f"c4_{area.name}_{year}"))
+        _retry_429(job.start)
         log.info("openEO job %s started: %s %s, %d tile(s)", job.job_id, area.name, period.label, len(todo))
-        job.start_and_wait(print=lambda msg: log.debug("%s", msg), show_error_logs=False)
+        _wait(job)
         tmp.mkdir(parents=True)
         job.get_results().download_files(tmp)
     except JobFailedException as exc:
@@ -252,10 +253,58 @@ def fetch_year(con, area: StudyArea, features_fc: dict, year: int, season: tuple
 
 
 _LOCK = threading.Lock()
+# CDSE answers 429 ("Too Many Requests", "max connections reached") when too many
+# jobs or requests run at once; in tests on 2026-12-05 two batch jobs ran in parallel.
+MAX_PARALLEL_JOBS = 2
+RETRY_429_S = 30.0
+RETRY_429_MAX_S = 3 * 3600.0
+POLL_S = 30.0
+
+
+def _is_429(exc: Exception) -> bool:
+    return getattr(exc, "http_status_code", None) == 429 or "429" in str(exc)[:40]
+
+
+def _retry_429(call):
+    """Run an openEO request, waiting while the backend answers 429 (up to RETRY_429_MAX_S)."""
+    from openeo.rest import OpenEoApiError
+
+    t0 = time.monotonic()
+    while True:
+        try:
+            return call()
+        except OpenEoApiError as exc:
+            if not _is_429(exc) or time.monotonic() - t0 > RETRY_429_MAX_S:
+                raise
+            time.sleep(RETRY_429_S)
+
+
+def _wait(job) -> None:
+    """Poll the job status every POLL_S; tolerate 429 and short network failures."""
+    from openeo.rest import JobFailedException, OpenEoApiError
+
+    failures = 0
+    while True:
+        try:
+            status = job.status()
+            failures = 0
+        except (OpenEoApiError, OSError) as exc:
+            if isinstance(exc, OpenEoApiError) and not _is_429(exc):
+                raise
+            failures += 1
+            if failures > 40:
+                raise
+            time.sleep(POLL_S)
+            continue
+        if status == "finished":
+            return
+        if status in ("error", "canceled"):
+            raise JobFailedException(f"Batch job {job.job_id!r} has status {status!r}", job=job)
+        time.sleep(POLL_S)
 
 
 def fetch_years(area: StudyArea, features_fc: dict, years: list[int], season: tuple[str, str],
-                non_interactive: bool = True, max_parallel: int = 8) -> dict[int, YearResult]:
+                non_interactive: bool = True, max_parallel: int = MAX_PARALLEL_JOBS) -> dict[int, YearResult]:
     """All years; cached tiles need no login. Missing tiles of each year run as one batch job, years in parallel."""
     todo = []
     for y in years:

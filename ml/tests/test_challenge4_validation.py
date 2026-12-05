@@ -1,0 +1,29 @@
+"""Challenge 4 validation helpers: tiled tolerant metrics, threshold-only label sheets."""
+
+import numpy as np
+
+from pipeline.c4.area import Tile
+from pipeline.metrics import tolerant
+from validation.challenge4 import tolerant_tiled
+from validation.reference_points import estimate
+
+
+def test_tolerant_tiled_equals_whole_area(rng):
+    pred = rng.random((60, 80)) > 0.97
+    ref = np.roll(pred, 2, axis=1) | (rng.random((60, 80)) > 0.99)
+    domain = rng.random((60, 80)) > 0.1
+    tiles = [Tile(f"T{r}_{c}", r * 20, c * 20, 20, 20) for r in range(3) for c in range(4)]
+    whole = tolerant(pred, ref, domain, 10.0)
+    tiled = tolerant_tiled(pred, ref, domain, tiles, 10.0)
+    for k in ("pred_pixels", "pred_matched", "ref_pixels", "ref_matched", "precision", "recall", "f1"):
+        assert tiled[k] == whole[k], k
+
+
+def test_reference_points_threshold_only_sheet():
+    pts = [{"id": f"P{i:03d}", "stratum": "predicted_loss" if i < 10 else "predicted_no_loss",
+            "pred_threshold": i < 10} for i in range(20)]
+    labels = {p["id"]: ("loss" if int(p["id"][1:]) < 8 else "no_loss") for p in pts}
+    res = estimate(pts, labels, {"predicted_loss": 100, "predicted_no_loss": 10000}, bootstrap=50)
+    assert set(res["models"]) == {"threshold"}
+    assert res["models"]["threshold"]["precision"] == 0.8
+    assert "delta_f1_rf_minus_threshold" not in res

@@ -35,10 +35,15 @@ class Pair:
         return config.baseline_mask_year(self.before)
 
 
-def make_pairs(first: int, last: int) -> list[Pair]:
-    """Consecutive pairs first->first+1 ... last-1->last, then the long pair first->last."""
+def make_pairs(first: int, last: int, annual: bool = True) -> list[Pair]:
+    """Consecutive pairs first->first+1 ... last-1->last, then the long pair first->last.
+
+    annual=False: only the long pair (the brief's mandatory minimum; nothing is dated).
+    """
     if last <= first:
         raise ValueError("need at least two years")
+    if not annual:
+        return [Pair(0, first, last, "period")]
     pairs = [Pair(i, y, y + 1, "annual") for i, y in enumerate(range(first, last))]
     if last - first > 1:
         pairs.append(Pair(len(pairs), first, last, "period"))

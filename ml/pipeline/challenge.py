@@ -47,6 +47,8 @@ def parse_args(argv=None) -> argparse.Namespace:
                    help=f"minimum patch size (default {config.C4_MIN_PATCH_HA}, chosen by the rule in config.py)")
     p.add_argument("--no-firms", action="store_true", help="do not query NASA FIRMS (firms_checked = false)")
     p.add_argument("--no-osm", action="store_true", help="do not query OSM roads/protected areas (roads_checked = false)")
+    p.add_argument("--pairs", choices=("all", "period"), default="all",
+                   help="all = annual pairs + the long pair (default); period = only first->last (mandatory minimum)")
     p.add_argument("--dry-run", action="store_true", help="estimate time and openEO credits of the district, then stop")
     p.add_argument("--allow-long", action="store_true", help="run even if the dry-run estimate exceeds the time limit")
     p.add_argument("--out-name", default=None, help="results subfolder (default: district or AOI name)")
@@ -144,9 +146,14 @@ def dry_run(args, district: str) -> dict:
     bands, _ = C.read_tile(res_b, tile_b, prep_d.area.grid)
     compute_indices(bands)
     t_tile = time.perf_counter() - t0
-    local_min = t_tile * len(prep_d.tiles) * n_years * 3 / 60  # x3: pairs, outputs, layers re-read
-    rounds = math.ceil(n_years / ASSUMED_PARALLEL_JOBS)
-    total_min = rounds * (wall_job or 0) / 60 + local_min
+    def total(years_n):
+        local = t_tile * len(prep_d.tiles) * years_n * 3 / 60  # x3: pairs, outputs, layers re-read
+        rnd = math.ceil(years_n / ASSUMED_PARALLEL_JOBS)
+        return rnd * (wall_job or 0) / 60, local
+
+    oe_min, local_min = total(n_years)
+    total_min = oe_min + local_min
+    oe2, local2 = total(2)
     est = {
         "district": district, "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "years": n_years, "season": list(args.season_t),
@@ -156,16 +163,20 @@ def dry_run(args, district: str) -> dict:
         "per_year_job": {"duration_s": round(dur_job or 0), "wall_s": round(wall_job or 0),
                          "credits": round(cred_job or 0, 1), "credits_proportional": round(cred_prop, 1)},
         "assumed_parallel_jobs": ASSUMED_PARALLEL_JOBS,
-        "estimate": {"openeo_minutes": round(rounds * (wall_job or 0) / 60, 1), "local_minutes": round(local_min, 1),
+        "estimate": {"openeo_minutes": round(oe_min, 1), "local_minutes": round(local_min, 1),
                      "total_minutes": round(total_min, 1),
                      "credits": round(n_years * (cred_job or 0), 1),
                      "credits_upper": round(n_years * max(cred_job or 0, cred_prop), 1)},
+        "estimate_period_only": {"years": 2, "openeo_minutes": round(oe2, 1), "local_minutes": round(local2, 1),
+                                 "total_minutes": round(oe2 + local2, 1), "credits": round(2 * (cred_job or 0), 1),
+                                 "credits_upper": round(2 * max(cred_job or 0, cred_prop), 1)},
         "limit_minutes": config.C4_MAX_DISTRICT_MINUTES,
         "method": "per-year job time and credits interpolated linearly in input megapixels between the "
                   "uz_test_zaamin job and one district tile; input megapixels scale with domain cells; "
                   f"{ASSUMED_PARALLEL_JOBS} jobs assumed at once; local time from reading one tile, x3.",
     }
     est["over_limit"] = total_min > config.C4_MAX_DISTRICT_MINUTES
+    est["over_limit_period_only"] = oe2 + local2 > config.C4_MAX_DISTRICT_MINUTES
     out = config.C4_RESULTS_DIR / district
     out.mkdir(parents=True, exist_ok=True)
     (out / "dry_run.json").write_text(json.dumps(est, indent=1), encoding="utf-8")
@@ -181,6 +192,9 @@ def dry_run(args, district: str) -> dict:
           f"credits ~{e['credits']} (up to {e['credits_upper']})")
     print("  OVER the limit of %g min: not starting the district." % config.C4_MAX_DISTRICT_MINUTES
           if est["over_limit"] else "  within the limit of %g min." % config.C4_MAX_DISTRICT_MINUTES)
+    e2 = est["estimate_period_only"]
+    print(f"  only the {args.year_range[0]}->{args.year_range[1]} pair (--pairs period): {e2['total_minutes']} min, "
+          f"credits ~{e2['credits']}" + (" (over the limit)" if est["over_limit_period_only"] else " (within the limit)"))
     _ = np  # keep the import local to the dry run
     return est
 
@@ -189,7 +203,7 @@ def dry_run(args, district: str) -> dict:
 def _series_key(args, comps) -> dict:
     jobs = {y: sorted(f["file"] for f in r.meta["files"]) for y, r in comps.items()}
     return {"min_patch_ha": args.min_patch_ha, "threshold": config.DNDVI_THRESHOLD, "season": list(args.season_t),
-            "years": list(args.year_range), "files": {str(k): v for k, v in jobs.items()}, "version": 1}
+            "years": list(args.year_range), "pairs": args.pairs, "files": {str(k): v for k, v in jobs.items()}, "version": 1}
 
 
 def _load_series(out: Path, key: dict, pairs):
@@ -250,15 +264,17 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
         if not dr.exists():
             raise PipelineError(f"No dry-run estimate for {out_name}; run with --dry-run first (or --allow-long).")
         est = json.loads(dr.read_text(encoding="utf-8"))
-        if est.get("over_limit"):
-            raise PipelineError(f"Dry-run estimate for {out_name} is {est['estimate']['total_minutes']} min, over "
+        key = "estimate" if args.pairs == "all" else "estimate_period_only"
+        if est.get("over_limit" if args.pairs == "all" else "over_limit_period_only", True):
+            raise PipelineError(f"Dry-run estimate for {out_name} ({args.pairs} pairs) is "
+                                f"{(est.get(key) or {}).get('total_minutes')} min, over "
                                 f"{config.C4_MAX_DISTRICT_MINUTES:g} min; pass --allow-long to run anyway.")
     t = time.perf_counter()
     prep = prepare(path, kind)
     timings["prepare_s"] = round(time.perf_counter() - t, 1)
     y0, y1 = args.year_range
-    years = list(range(y0, y1 + 1))
-    pairs = make_pairs(y0, y1)
+    years = list(range(y0, y1 + 1)) if args.pairs == "all" else [y0, y1]
+    pairs = make_pairs(y0, y1, annual=args.pairs == "all")
     t = time.perf_counter()
     comps = fetch_years(prep.area, prep.features, years, args.season_t, non_interactive=not args.interactive)
     timings["composites_s"] = round(time.perf_counter() - t, 1)
@@ -382,7 +398,7 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
         raise RuntimeError(f"result.json does not match the contract: {errs[:5]}")
     (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
     run_meta = {
-        "area": name, "kind": kind, "years": [y0, y1], "season": list(args.season_t), "min_patch_ha": args.min_patch_ha,
+        "area": name, "kind": kind, "years": [y0, y1], "pairs": args.pairs, "season": list(args.season_t), "min_patch_ha": args.min_patch_ha,
         "domain_km2": round(prep.domain_km2, 1), "tiles": len(prep.tiles),
         "openeo": {"jobs": sum(len(r.meta["jobs"]) for r in comps.values()), "credits": credits,
                    "per_year": {y: [_job_numbers(j) for j in r.meta["jobs"]] for y, r in comps.items()}},
