@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -57,6 +58,17 @@ func run() error {
 			}
 			slog.Info("demo areas loaded")
 		}
+	}
+
+	// Challenge 4 districts: bundled results first (kept if already present), then everything in the volume.
+	districtsDir := filepath.Join(cfg.ResultsDir, "challenge4")
+	if err := store.CopyLayers(seed.Districts(), seed.DistrictsRoot, districtsDir); err != nil {
+		return err
+	}
+	if n, err := st.ImportDistricts(ctx, districtsDir); err != nil {
+		return err
+	} else if n > 0 {
+		slog.Info("district results loaded", "count", n)
 	}
 
 	q := queue.New(cfg.RedisAddr)

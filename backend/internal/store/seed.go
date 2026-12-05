@@ -43,7 +43,7 @@ func (s *Store) SeedDemo(ctx context.Context, sql string) (bool, error) {
 // that already exist.
 func CopyLayers(fsys fs.FS, root, dest string) error {
 	return fs.WalkDir(fsys, root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil || d.IsDir() || d.Name() == ".gitkeep" {
 			return err
 		}
 		rel, err := filepath.Rel(root, path)

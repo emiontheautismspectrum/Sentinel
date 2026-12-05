@@ -17,3 +17,12 @@ func Layers() fs.FS { return layers }
 
 // LayersRoot is the directory inside Layers().
 const LayersRoot = "layers"
+
+//go:embed all:districts
+var districts embed.FS
+
+// Districts returns pre-computed Challenge 4 results rooted at "districts/<name>/result.json" (plus layers and downloads).
+func Districts() fs.FS { return districts }
+
+// DistrictsRoot is the directory inside Districts().
+const DistrictsRoot = "districts"

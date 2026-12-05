@@ -208,6 +208,32 @@ paths:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/Error" }
 
+  /districts:
+    get:
+      summary: Pre-computed Challenge 4 districts (annual forest loss 2018-2025)
+      description: >
+        District results are computed offline (`python -m pipeline.challenge`, hours of Copernicus processing)
+        and loaded read-only at API start from `data/results/challenge4/<name>/result.json`.
+        Empty when none have been provided.
+      operationId: listDistricts
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/DistrictSummary" } } } } }
+
+  /districts/{name}/result:
+    get:
+      summary: Result of a district, schema version 1.1
+      description: >
+        The `result.json` of the offline run unchanged. The top level (`stats`, `polygons`, `layers`) is the long
+        pair 2018->2025 and reads like an `AnalysisResult`; `periods` lists every annual pair for period selection,
+        `downloads` links GeoTIFF/GeoJSON/CSV files under `/layers/challenge4/<name>/`, `summary` has area by year
+        and presumed cause. Polygon properties add `year`, `dating`, `presumed_cause`, `cause_confidence`, `cause_evidence`.
+      operationId: getDistrictResult
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string, pattern: "^[a-z0-9][a-z0-9_-]{0,63}$", example: zaamin } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DistrictResult" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
   /alerts:
     get:
       summary: Alerts about new loss above a monitor's threshold
@@ -422,6 +448,31 @@ components:
           type: array
           description: Present only when non-empty (e.g. different seasons, FIRMS unavailable).
           items: { type: string }
+
+    DistrictSummary:
+      type: object
+      properties:
+        name: { type: string, example: zaamin }
+        area_km2: { type: number, nullable: true }
+        period_before: { $ref: "#/components/schemas/Period" }
+        period_after: { $ref: "#/components/schemas/Period" }
+        stats: { type: object, description: "forest_area_ha, loss_area_ha, loss_percent of the 2018->2025 pair" }
+        by_cause: { type: array, items: { type: object }, description: "Rows of the summary CSV: area_ha and polygons per presumed cause" }
+        periods: { type: integer, description: "Number of pairs in `periods`" }
+
+    DistrictResult:
+      allOf:
+        - $ref: "#/components/schemas/AnalysisResult"
+        - type: object
+          description: Schema 1.1 adds optional members; a 1.0 client can ignore them.
+          properties:
+            schema_version: { type: string, enum: ["1.1"] }
+            periods: { type: array, items: { type: object }, description: "One entry per pair: id, kind (annual|period), year, stats, layers, polygons_url" }
+            area: { type: object, description: "name, kind, area_km2, domain_km2, epsg, source" }
+            downloads: { type: object, additionalProperties: { type: string } }
+            summary: { type: object, description: "by_year and by_cause rows" }
+            legend: { type: object }
+            notes: { type: array, items: { type: string } }
 
     CreateMonitor:
       type: object
