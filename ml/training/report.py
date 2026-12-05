@@ -530,11 +530,13 @@ def section_l1() -> tuple[str, bool | None]:
                 f"sheet with {len(pts['points'])} points generated ({pts['allocation']}), labels pending"
                 if pts else "sheet not generated"))
             continue
+        def cell(v, ci):
+            return _f(v) + (f" [{', '.join(map(_f, ci))}]" if ci else "")
+
         for m in MODELS:
             r = ref["models"][m]
-            rows.append([f"`{aoi}`", m, f"{_f(r['precision'])} [{', '.join(map(_f, r['precision_ci'] or []))}]",
-                         f"{_f(r['recall'])} [{', '.join(map(_f, r['recall_ci'] or []))}]",
-                         f"{_f(r['f1'])} [{', '.join(map(_f, r['f1_ci'] or []))}]",
+            rows.append([f"`{aoi}`", m, cell(r["precision"], r["precision_ci"]), cell(r["recall"], r["recall_ci"]),
+                         cell(r["f1"], r["f1_ci"]),
                          f"{ref['points_used']} used, {ref['excluded_unsure']} unsure, "
                          f"{ref['excluded_unlabelled']} unlabelled"])
             for k, note in r.get("ci_notes", {}).items():

@@ -91,7 +91,7 @@ def wilson(p: float, n: float, z: float) -> list[float]:
     d = 1 + z * z / n
     centre = (p + z * z / (2 * n)) / d
     half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
-    return [round(max(0.0, centre - half), 4), round(min(1.0, centre + half), 4)]
+    return [round(float(max(0.0, centre - half)), 4), round(float(min(1.0, centre + half)), 4)]
 
 
 def _ci(est: float | None, var: float | None, n: int, z: float) -> tuple[list[float] | None, float | None, str | None]:
@@ -210,7 +210,7 @@ def _omission_bound(r_ci, my, y, by_h, N, z):
     if found <= 0:
         return r_ci, None
     extra = sum(N[h] * wilson(0.0, len(by_h[h]), z)[1] for h in zero)
-    low = round(found / (total + extra), 4)
+    low = round(float(found / (total + extra)), 4)
     if low >= r_ci[0]:
         return r_ci, None
     where = ", ".join(f"{h} ({len(by_h[h])} points, {N[h]:,} pixels)" for h in zero)
