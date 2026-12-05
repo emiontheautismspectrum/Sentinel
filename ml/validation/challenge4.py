@@ -195,7 +195,7 @@ def label_sheet(name: str, n: int, seed: int = config.RANDOM_SEED, pair_id: str 
     to_wgs = Transformer.from_crs(g.crs, "EPSG:4326", always_xy=True)
     points, chips = [], {}
     for i, (stratum, r, c) in enumerate(drawn, 1):
-        x, y = g.transform * (c + 0.5, r + 0.5)
+        x, y = g.transform @ (c + 0.5, r + 0.5)
         lon, lat = to_wgs.transform(x, y)
         pid = f"P{i:03d}"
         wb, wa = wins[(stratum, r, c)]

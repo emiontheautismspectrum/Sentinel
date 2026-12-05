@@ -45,7 +45,7 @@ class Tile:
     width: int
 
     def grid(self, parent: Grid) -> Grid:
-        t = parent.transform * Affine.translation(self.col0, self.row0)
+        t = parent.transform @ Affine.translation(self.col0, self.row0)
         return Grid(epsg=parent.epsg, transform=t, width=self.width, height=self.height)
 
     @property

@@ -311,7 +311,7 @@ def layer_factor(grid: Grid, tile_px: int, max_px: int = config.C4_LAYER_MAX_PX)
 
 
 def coarse_grid(grid: Grid, f: int) -> Grid:
-    t = grid.transform * Affine.scale(f, f)
+    t = grid.transform @ Affine.scale(f, f)
     return Grid(epsg=grid.epsg, transform=t, width=math.ceil(grid.width / f), height=math.ceil(grid.height / f))
 
 
