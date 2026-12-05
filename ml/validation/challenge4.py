@@ -190,7 +190,8 @@ def _hansen_eval(name: str, kind: str = "district", aoi: Path | None = None, dis
             "strict": {"confusion_matrix": cm, **scores(cm)},
             "tolerant": tolerant_tiled(pred, ref, domain, prep.tiles, g.pixel_size),
         })
-        # +-1 year dating tolerance: our year runs July-August to July-August, Hansen's is a calendar year
+        # +-1 year dating tolerance: the exact window Y-1..Y already spans our summer-to-summer year; this one
+        # (Y-2..Y+1, clamped to Hansen's years) also allows for Hansen dating a clearing a year early or late
         z0, z1 = max(y0 - 1, 2001), min(y1 + 1, config.HANSEN_LAST_YEAR)
         ref_y = loss_label(hansen.lossyear, z0, z1)
         cm_y = confusion(pred, ref_y, domain)

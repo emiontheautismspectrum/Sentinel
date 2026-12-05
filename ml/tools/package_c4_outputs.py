@@ -4,11 +4,13 @@ r"""Copy the final Challenge 4 deliverables of both districts into outputs/chall
 
 Per district, from data/results/challenge4/<district>/: loss GeoJSONs (dated layer, the
 2018->2025 pair, one per pair in periods/), summary CSV, result.json, the PNG layers
-(layers/*.png) and the tree_cover / loss_year GeoTIFFs. --dry-run only prints the total
-size. If the total is over --limit-mb, GeoTIFFs that are not yet DEFLATE-compressed and
-tiled are rewritten that way; GeoTIFFs are left out only if that is not enough (PNG, GeoJSON,
-CSV and JSON are always kept). Writes outputs/challenge4/README.md with the file list,
-CRS, units, run times and the commit of the pipeline code that produced the files.
+(layers/*.png) and the tree_cover / loss_year GeoTIFFs. --dry-run only prints the sizes.
+If the total is over --limit-mb, GeoTIFFs that are not yet DEFLATE-compressed and tiled are
+rewritten that way; nothing is left out (PNG, GeoJSON, CSV, JSON and the GeoTIFFs are kept),
+and the README states the size by file type and whether the total is still over the limit.
+Every run must record (run.json "code") the commit it ran from, with no uncommitted change in
+ml/pipeline, and ml/pipeline must be unchanged from that commit to HEAD. Writes
+outputs/challenge4/README.md with the file list, CRS, units, runs and that commit.
 """
 
 from __future__ import annotations
@@ -44,6 +46,19 @@ def files_of(d: str) -> list[tuple[Path, str]]:
     return out
 
 
+def _by_type(paths) -> dict:
+    out: dict = {}
+    for p in paths:
+        k = {".tif": "GeoTIFF", ".png": "PNG", ".geojson": "GeoJSON"}.get(p.suffix, "CSV/JSON")
+        out[k] = out.get(k, 0) + p.stat().st_size
+    return out
+
+
+def _mb(by_type: dict) -> str:
+    parts = ", ".join(f"{k} {v / 1e6:.1f}" for k, v in sorted(by_type.items(), key=lambda kv: -kv[1]))
+    return f"{sum(by_type.values()) / 1e6:.1f} MB ({parts} MB)"
+
+
 def _git(*args: str) -> str:
     return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True, check=True).stdout.strip()
 
@@ -75,30 +90,24 @@ def main(argv=None) -> int:
     ap.add_argument("--replace", action="store_true", help="overwrite existing outputs/challenge4/<district>/")
     a = ap.parse_args(argv)
     plan = {d: files_of(d) for d in config.C4_DISTRICTS}
-    total = sum(p.stat().st_size for fs in plan.values() for p, _ in fs)
-    tif = sum(p.stat().st_size for fs in plan.values() for p, _ in fs if p.suffix == ".tif")
-    print(f"total {total / 1e6:.1f} MB ({tif / 1e6:.1f} MB GeoTIFF) in {sum(len(f) for f in plan.values())} files")
+    print(f"total {_mb(_by_type(p for fs in plan.values() for p, _ in fs))} in {sum(len(f) for f in plan.values())} files")
     if a.dry_run:
         return 0
-    over = total > a.limit_mb * 1e6
-    tif_note = "GeoTIFFs copied as produced (DEFLATE, tiled)."
-    if over:
-        bad = [p for fs in plan.values() for p, _ in fs if p.suffix == ".tif" and not _tif_ok(p)]
-        tif_note = (f"Total over {a.limit_mb:g} MB because of the PNG layers; " +
-                    (f"{len(bad)} GeoTIFF(s) rewritten DEFLATE + tiled." if bad else
-                     "the GeoTIFFs were already DEFLATE-compressed and tiled, so they are kept as produced."))
-    # the code commit: last change of the pipeline before the runs; every run must have finished after it
-    code_commit = _git("log", "-1", "--format=%h", "--", "ml/pipeline")
-    code_time = datetime.fromisoformat(_git("log", "-1", "--format=%cI", "--", "ml/pipeline"))
+    over = sum(p.stat().st_size for fs in plan.values() for p, _ in fs) > a.limit_mb * 1e6
+    bad = [p for fs in plan.values() for p, _ in fs if p.suffix == ".tif" and not _tif_ok(p)] if over else []
+    # the code: every run records the commit it ran from; ml/pipeline must be clean then and unchanged since
     if _git("status", "--porcelain", "--", "ml/pipeline"):
         raise SystemExit("ml/pipeline has uncommitted changes; commit before packaging")
-    runs = {}
+    runs, commits = {}, set()
     for d in plan:
         run = json.loads((config.C4_RESULTS_DIR / d / "run.json").read_text(encoding="utf-8"))
-        fin = datetime.fromisoformat(run["finished_utc"].replace("Z", "+00:00"))
-        if fin < code_time:
-            raise SystemExit(f"{d}: run finished {fin} before the last pipeline commit {code_commit} ({code_time})")
+        code = run.get("code") or {}
+        if not code.get("commit") or code.get("pipeline_dirty") is not False:
+            raise SystemExit(f"{d}: run.json does not show a clean committed ml/pipeline ({code}); rerun the district")
+        if subprocess.run(["git", "-C", str(REPO), "diff", "--quiet", code["commit"], "HEAD", "--", "ml/pipeline"]).returncode:
+            raise SystemExit(f"{d}: ml/pipeline changed after the run's commit {code['commit'][:7]}; rerun the district")
         runs[d] = run
+        commits.add(code["commit"][:7])
     existing = [DEST / d for d in plan if (DEST / d).exists()]
     if existing and not a.replace:
         raise SystemExit(f"{', '.join(map(str, existing))} exist; pass --replace to overwrite (git keeps the old version)")
@@ -109,17 +118,23 @@ def main(argv=None) -> int:
         for src, rel in fs:
             dst = target / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
-            if over and src.suffix == ".tif" and not _tif_ok(src):
+            if src in bad:
                 _recompress(src, dst)
             else:
                 shutil.copy2(src, dst)
-    size = sum(p.stat().st_size for p in DEST.rglob("*") if p.is_file())
+    copied = [DEST / d / rel for d, fs in plan.items() for _, rel in fs]
+    size = sum(p.stat().st_size for p in copied)
+    tif_note = (f"{len(bad)} GeoTIFF(s) rewritten DEFLATE + tiled." if bad else
+                "GeoTIFFs copied as produced (already DEFLATE-compressed and tiled).")
+    limit_note = (f"Over the {a.limit_mb:g} MB limit; nothing was left out." if size > a.limit_mb * 1e6 else
+                  f"Within the {a.limit_mb:g} MB limit.")
     lines = ["# Challenge 4 deliverables (Zaamin and Bostanlyk districts)", "",
              f"Copied from `data/results/challenge4/<district>/` by `ml/tools/package_c4_outputs.py` on "
-             f"{datetime.now(timezone.utc):%Y-%m-%d %H:%M UTC}. Pipeline code: commit `{code_commit}` (last change "
-             "of `ml/pipeline/` before the runs; every run below finished after it). Method, accuracy and "
-             "limitations: `docs/validation.md`, section Challenge 4.", "",
-             f"Total size {size / 1e6:.1f} MB. {tif_note}", "",
+             f"{datetime.now(timezone.utc):%Y-%m-%d %H:%M UTC}. Pipeline code: commit "
+             f"{', '.join(f'`{c}`' for c in sorted(commits))} (recorded by each run at its start, `ml/pipeline/` "
+             "clean; unchanged up to the commit of this folder). Method, accuracy and limitations: "
+             "`docs/validation.md`, section Challenge 4.", "",
+             f"Total size {_mb(_by_type(copied))} (README not counted). {limit_note} {tif_note}", "",
              "| District | Run finished (UTC) | Pairs | FIRMS checked | Roads checked | dNDVI normalised | Files |",
              "|---|---|---|---|---|---|---|"]
     for d, fs in plan.items():
@@ -150,7 +165,7 @@ def main(argv=None) -> int:
               "true colour of each July-August composite | Web Mercator (EPSG:3857) | 8-bit RGBA; pixel size in "
               "`result.json` params `layer_pixel_m` |", ""]
     (DEST / "README.md").write_text("\n".join(lines), encoding="utf-8")
-    print(f"written {DEST} ({size / 1e6:.1f} MB); code commit {code_commit}")
+    print(f"written {DEST} ({size / 1e6:.1f} MB); code commit {', '.join(sorted(commits))}")
     return 0
 
 

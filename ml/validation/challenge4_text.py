@@ -262,8 +262,11 @@ def _norm_section(load) -> str:
              "(filtered forest mask, domain, NDVI valid in both years, minus the pixels the threshold flags on the "
              f"raw dNDVI) is subtracted; the threshold ({config.DNDVI_THRESHOLD:g}) and minimum patch "
              f"({config.C4_MIN_PATCH_HA:g} ha) are unchanged. Raw = the same run with `--raw-dndvi`. Hansen with "
-             "+-1 year: the reference window of each pair (Hansen years Y-1..Y for July-August Y-1 vs Y) widened by "
-             "one calendar year on each side, because our year runs from summer to summer.", ""]
+             "+-1 year: the exact window of each pair (Hansen years Y-1..Y for July-August Y-1 vs Y) already spans "
+             "our summer-to-summer year; the +-1 year window Y-2..Y+1 (clamped to Hansen's last year, "
+             f"{config.HANSEN_LAST_YEAR}) also accepts Hansen dating a clearing one year early or late. It counts "
+             "Hansen loss of Y-2, before the July-August Y-1 composite, which the pair cannot see: precision can "
+             "only rise with the wider window and recall may fall, so it is a lenient reading, not a better score.", ""]
     for name, raw_name, kind in [(d, f"{d}_rawdndvi", "district") for d in config.C4_DISTRICTS] + \
             [(f"stage4_{config.C4_CONTROL_AOI}", f"stage4_{config.C4_CONTROL_AOI}_rawdndvi", "control")]:
         rn, rr = load(R / name / "run.json"), load(R / raw_name / "run.json")
