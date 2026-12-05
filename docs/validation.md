@@ -698,7 +698,37 @@ Before / after the forest-context filter: both maps scored against the same Hans
 
 `uz_test_zaamin`, 2021-06-01/2021-08-31 vs 2022-06-01/2022-08-31 (**June-August** composites: the sheet was made for the stage 1/2 run, not for the July-August Challenge 4 maps, and its labels are not re-scored against them). Numbers as produced by `validation.reference_points` in the review-fix session (file `reference_uz_test_zaamin.json`, 2026-12-05 06:26 UTC), not recomputed: 98 points used (2 unsure); threshold precision 1.000 [0.926, 1.000], recall 1.000 [0.185, 1.000], F1 1.000 [1.000, 1.000] (95 % intervals; precision is the headline, recall is poorly constrained; second interpreter and adjudicator: Claude, see Level 1 above). This is an AOI of 16 km2 inside the Zaamin district, not the district.
 
-Bostanlyk: a new sheet `c4_bostanlyk_2023_2024` from the Bostanlyk district run (points spread over the whole forest domain): 60 points, strata {'predicted_loss': 30, 'predicted_no_loss': 30}, pair 2023-07-01/2023-08-31 vs 2024-07-01/2024-08-31, July-August composites, min patch 0.5 ha, pair chosen as annual pair with the largest mapped loss area (own map, no reference data used). **Not labelled yet**; no Bostanlyk precision or recall exists. Open the HTML sheet, label, Export CSV, then run `python -m validation.reference_points`. Sheets made from earlier predictions are kept, unlabelled, in `data/label_sheets/_superseded/` (c4_bostanlyk_2018_2025, c4_uz_demo_bostanliq_2020_2021); do not label them.
+Bostanlyk Level 1, sheet `c4_bostanlyk_2023_2024` (60 points spread over the forest domain of the district run, strata {'predicted_loss': 30, 'predicted_no_loss': 30}). **The estimate covers only pair 2023_2024** (2023-07-01/2023-08-31 vs 2024-07-01/2024-08-31, July-August composites), not the other annual pairs, the 2018->2025 pair or the dated layer.
+
+Interpreters: Emi (human) and **Claude, an AI**, as second interpreter (labels recorded, per the owner, blind and before reading Emi's file). They differ on 19 points; **Emi adjudicated all of them after seeing the AI's labels** and accepted the AI's label on 19 of 19. The final labels are therefore the AI's labels on every point (Emi left P029 empty). Emi's original labels below are the final labels except at the review points, where `label_review_c4_bostanlyk_2023_2024.csv` records her original label.
+
+Points per stratum (final labels; unsure points are excluded from the estimates):
+
+| Stratum | Pixels | Points | Used (loss + no_loss) | Loss | Unsure |
+|---|---|---|---|---|---|
+| predicted_loss | 3,816 | 30 | 27 | 15 | 3 |
+| predicted_no_loss | 2,665,049 | 30 | 30 | 1 | 0 |
+
+Threshold model, stratified design-based estimates (Stehman 2014; `validation.reference_points`), 95 % Wilson intervals with the effective sample size, F1 by stratified bootstrap:
+
+| Labels | Points used (predicted_loss / predicted_no_loss) | Precision | Recall | F1 | Reference loss share of the domain |
+|---|---|---|---|---|---|
+| Final (adjudicated) | 57 (27 / 30) | 0.556 [0.371, 0.726] | 0.023 [0.002, 0.229] | 0.045 [0.013, 0.826] | 0.0341 [0.006, 0.169] |
+| Emi's original labels (sensitivity) | 57 (28 / 29) | 0.286 [0.151, 0.473] | 1.000 [0.004, 1.000] | 0.444 [0.194, 0.634] | 0.0004 [0.000, 0.064] |
+
+Agreement of Emi's original labels with the AI's blind labels (sample counts, not area-weighted; Cohen's kappa on the points both decided; it is 0 when one interpreter used a single label on them):
+
+| Scope | Points | Both decided | Agree | Cohen's kappa |
+|---|---|---|---|---|
+| all points | 60 | 55 | 40 (72.7%) | 0.20 |
+| predicted_loss | 30 | 26 | 12 (46.2%) | -0.05 |
+| predicted_no_loss | 30 | 29 | 28 (96.6%) | 0.00 |
+
+Cross table, Emi / AI: loss / loss: 4, loss / no_loss: 4, no_loss / loss: 11, no_loss / no_loss: 36, no_loss / unsure: 2, unsure / loss: 1, unsure / unsure: 1, empty / no_loss: 1.
+
+Reading: precision is the only usable number. Recall depends on whether any point of the predicted_no_loss stratum (2,665,049 pixels against 3,816 mapped as loss) is loss: in the final labels 1 is (P058), which puts reference loss at 0.034 of the domain and recall at 0.023; in Emi's original labels 0 are, and recall is 1.000. Neither recall is constrained (see the intervals). Inside predicted_loss the two interpreters agree no better than chance (kappa -0.05), so precision itself depends on who labelled.
+
+Sheets made from earlier predictions are kept, unlabelled, in `data/label_sheets/_superseded/` (c4_bostanlyk_2018_2025, c4_uz_demo_bostanliq_2020_2021); do not label them.
 
 ### Archa under-detection check (Dynamic World vs WorldCover 2020)
 
@@ -711,6 +741,10 @@ Dynamic World (most frequent label of July-August 2018 = trees) maps substantial
 
 ### Limitations (Challenge 4)
 
+- **Bostanlyk manual accuracy is one pair and AI-labelled.** It covers pair 2023_2024 only (60 points); the second
+  interpreter is an AI (Claude), Emi adjudicated every disagreement after seeing its labels, and the final labels
+  equal the AI's. The two interpreters agree at chance level on the predicted-loss points, so precision depends on
+  who labelled (see Manual validation), and recall is not constrained by 60 points.
 - **Presumed cause without field data.** Fire / logging / degradation come from fixed rules on dNBR, dNDVI, shape,
   roads and fire hotspots, written before the results and never checked on the ground or tuned. One deviation:
   in stage 4 the logging rule reads the background-normalised dNDVI, which was declared only after the runs (see
