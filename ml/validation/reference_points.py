@@ -229,9 +229,56 @@ def _boot_note(ci, used: int, total: int) -> str | None:
     return "; ".join(parts) or None
 
 
-def assess(points_path: Path, labels_path: Path) -> dict:
+LABEL_CATEGORIES = ("loss", "no_loss", "unsure", "")  # "" = left empty
+
+
+def agreement(a: dict[str, str], b: dict[str, str], ids: list[str]) -> dict:
+    """Agreement of two interpreters on the same points, as sample counts (not weighted
+    by stratum area): the cross table of their labels (keys "a|b", "" = empty), the
+    number of identical labels, and on the points both decided (loss or no_loss) the
+    number agreeing and Cohen's kappa (None, flagged, if chance agreement is 1)."""
+    table = {f"{x}|{y}": 0 for x in LABEL_CATEGORIES for y in LABEL_CATEGORIES}
+    for i in ids:
+        table[f"{a.get(i, '')}|{b.get(i, '')}"] += 1
+    decided = [i for i in ids if a.get(i) in ("loss", "no_loss") and b.get(i) in ("loss", "no_loss")]
+    n = len(decided)
+    agree = sum(a[i] == b[i] for i in decided)
+    out = {"points": len(ids), "identical": sum(a.get(i, "") == b.get(i, "") for i in ids), "both_decided": n,
+           "both_decided_agree": agree, "kappa": None, "table": table,
+           "disagree_decided": sorted(i for i in decided if a[i] != b[i])}
+    if n:
+        pa = sum(a[i] == "loss" for i in decided) / n
+        pb = sum(b[i] == "loss" for i in decided) / n
+        pe = pa * pb + (1 - pa) * (1 - pb)
+        if pe < 1:
+            out["kappa"] = round((agree / n - pe) / (1 - pe), 4)
+        else:
+            out["kappa_note"] = "undefined: both interpreters used a single label"
+    return out
+
+
+def read_sheet_labels(points_path: Path, labels_path: Path) -> tuple[dict, dict[str, str]]:
+    """(points meta, labels) after checking that the CSV belongs to this very sheet."""
     meta = json.loads(points_path.read_text(encoding="utf-8"))
     labels = read_labels(labels_path)
+    _check_sheet(meta, points_path, labels, labels_path)
+    return meta, labels
+
+
+def assess(points_path: Path, labels_path: Path) -> dict:
+    meta, labels = read_sheet_labels(points_path, labels_path)
+    res = estimate(meta["points"], labels, meta["stratum_pixels"])
+    res.update({"aoi": meta["aoi"], "period_before": meta["period_before"], "period_after": meta["period_after"],
+                "model_versions": meta["models"], "labels_csv": labels_path.name,
+                "sheet_id": meta.get("sheet_id"), "rf_model_sha256": meta.get("rf_model_sha256"),
+                "method": "stratified estimators, Stehman (2014) / Olofsson et al. (2014); precision, recall and share CI: "
+                          "Wilson score with the effective sample size; F1 CI by stratified bootstrap"})
+    out = points_path.parent / f"reference_{meta['aoi']}.json"
+    out.write_text(json.dumps(res, indent=1), encoding="utf-8")
+    return res
+
+
+def _check_sheet(meta: dict, points_path: Path, labels: dict[str, str], labels_path: Path) -> None:
     unknown = set(labels) - {p["id"] for p in meta["points"]}
     if unknown:
         raise PipelineError(f"{labels_path.name} has point ids not in {points_path.name}: {sorted(unknown)[:5]}")
@@ -248,15 +295,6 @@ def assess(points_path: Path, labels_path: Path) -> dict:
             if abs(lon - where[pid][0]) > 1e-6 or abs(lat - where[pid][1]) > 1e-6:
                 raise PipelineError(f"{labels_path.name}: point {pid} is at {lon}, {lat} but {points_path.name} has "
                                     f"{where[pid]}; the labels belong to another version of the sheet")
-    res = estimate(meta["points"], labels, meta["stratum_pixels"])
-    res.update({"aoi": meta["aoi"], "period_before": meta["period_before"], "period_after": meta["period_after"],
-                "model_versions": meta["models"], "labels_csv": labels_path.name,
-                "sheet_id": meta.get("sheet_id"), "rf_model_sha256": meta.get("rf_model_sha256"),
-                "method": "stratified estimators, Stehman (2014) / Olofsson et al. (2014); precision, recall and share CI: "
-                          "Wilson score with the effective sample size; F1 CI by stratified bootstrap"})
-    out = points_path.parent / f"reference_{meta['aoi']}.json"
-    out.write_text(json.dumps(res, indent=1), encoding="utf-8")
-    return res
 
 
 def main(argv: list[str] | None = None) -> int:
