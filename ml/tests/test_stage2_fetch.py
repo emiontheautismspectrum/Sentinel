@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 import zstandard
 
+from pipeline.errors import PipelineError
 from training import fetch, zstd_seek
 
 
@@ -160,3 +161,59 @@ def test_unknown_repeat_offsets_never_give_trusted_wrong_bytes():
             assert body == truth[name], (start, name)
             found += 1
     assert found > 0
+
+
+def _block_offsets(data: bytes) -> dict[int, int]:
+    """Compressed offset of each block -> offset of its output in the stream."""
+    pos, out, first, m = 6, 0, True, {}
+    d = zstandard.ZstdDecompressor(max_window_size=1 << 27).decompressobj()
+    while pos + 3 <= len(data):
+        h = int.from_bytes(data[pos:pos + 3], "little")
+        body = 1 if (h >> 1) & 3 == 1 else h >> 3
+        m[pos] = out
+        out += len(d.decompress((data[:6] if first else b"") + data[pos:pos + 3 + body]))
+        first, pos = False, pos + 3 + body
+        if h & 1:
+            break
+    return m
+
+
+def test_repeat_offsets_from_before_the_window_on_constant_data():
+    # Found by the third review: A and B run in lockstep through raw and RLE blocks,
+    # then a block copies member 1's random data with a repeat offset set before the
+    # window. On zeros, A and B copy zeros; a third decoding whose initial repeat
+    # offsets point at 200-400 KB copied zeros too once its own output passed them.
+    bs = 128 * 1024
+    rng = np.random.default_rng(5)
+    rnd = lambda n: rng.integers(0, 256, n, dtype=np.uint8).tobytes()  # noqa: E731
+    a = rnd(bs - 1)
+    g = 12
+    m0 = rnd(4 * bs - 512) + b"\x07" + a + bytes(g * bs) + b"\x07" + a + bytes(6 * bs) + rnd(bs // 2)
+    m1 = rnd(bs - bs // 2 - 512) + bytes(5 * bs) + b"\0" + a + rnd(2 * bs)
+    members = [("val/A/T_00000_A.tif", m0), ("val/A/T_00001_A.tif", m1)]
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for name, body in members:
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+    params = zstandard.ZstdCompressionParameters.from_level(9, window_log=22, write_content_size=False)
+    out = io.BytesIO()
+    with zstandard.ZstdCompressor(compression_params=params).stream_writer(out, closefd=False) as w:
+        raw = buf.getvalue()
+        for i in range(0, len(raw), 1 << 16):
+            w.write(raw[i:i + (1 << 16)])
+    data = out.getvalue()
+    truth = dict(members)
+    zstart = (4 + 1 + g + 1) * bs  # stream offset of the zero run before the second copy
+    starts = [off for off, o in _block_offsets(data).items() if zstart <= o < zstart + 2 * bs]
+    decoded = 0
+    for off in starts:
+        try:
+            got = zstd_seek.read_members(LocalArchive(data).open(), off, len(data) - off)
+        except PipelineError:  # no decodable start in this window
+            continue
+        decoded += 1
+        for name, body, _ in got:
+            assert body == truth[name], (off, name)
+    assert decoded > 0

@@ -156,9 +156,15 @@ def _fill(window_size: int, seed: int) -> bytes:
     return np.random.default_rng(seed).integers(1, 256, window_size, dtype=np.uint8).tobytes()
 
 
-# Repeat offsets of the third decoding: anything but zstd's defaults (1, 4, 8).
-ALT_REPEAT_OFFSETS = (409_603, 307_201, 204_803)  # far back: into the random stand-in history
 _DICT_HEADER: bytes | None = None
+
+
+def _window(size: int) -> tuple[int, int]:
+    """Smallest window descriptor (exponent only) whose window holds `size` bytes, and that window."""
+    exp = max(0, (size - 1).bit_length() - 10)
+    if exp > 21:  # window log 31: zstd's limit
+        raise PipelineError(f"a window of {size} bytes is too large to decode")
+    return exp << 3, 1 << (10 + exp)
 
 
 def _dict_header() -> bytes:
@@ -199,10 +205,10 @@ def _decode_from(buf: bytes, blocks: list[tuple[int, int, int]], first: int, win
     """Decode blocks[first:] after a synthetic frame header. Returns (output, output
     length before each decoded block and after the last), or None if the start fails."""
     header = MAGIC + bytes([0x00, window_descriptor])
-    d = zstandard.ZstdDecompressor(dict_data=_history(window_size, seed, reps),
-                                   max_window_size=max(window_size, 1 << 20)).decompressobj()
     out, cum = bytearray(), [0]
     try:
+        d = zstandard.ZstdDecompressor(dict_data=_history(window_size, seed, reps),
+                                       max_window_size=max(window_size, 1 << 20)).decompressobj()
         for j, (pos, _, body) in enumerate(blocks[first:]):
             piece = buf[pos:pos + 3 + body]
             out += d.decompress(header + piece if j == 0 else piece)
@@ -222,10 +228,16 @@ def decode_window(buf: bytes, chain: list[tuple[int, int, int]], window_descript
     three repeat offsets. A starts at the first block that decodes, with a zero
     history; B starts at least `gap` blocks later with a random, never-zero history;
     both start with the default repeat offsets. C starts where B starts, with another
-    random history and other repeat offsets. A byte that depends on the unknown
-    history differs between A and B (and C); a byte that depends on the unknown
-    repeat offsets differs between B and C, even when A and B run in lockstep (no
-    sequences between their starts). So a byte equal in A, B and C is the true byte.
+    random, never-zero history longer than the window plus all of C's output, and
+    with repeat offsets just short of that length: whenever C uses an initial repeat
+    offset, it copies from that random history, never from its own output (a first
+    version with fixed offsets of 200-400 KB was fooled once its output passed them).
+    A byte copied from before the window is 0 in A and never 0 in B, so they differ.
+    A byte that depends on the unknown repeat offsets is copied from random history
+    in C, so it differs from B even when A and B run in lockstep (no sequences
+    between their starts) on constant data; a chance match of a whole copy (at least
+    3 bytes) has probability below 255**-3. Wrong bytes copied again stay different.
+    A byte equal in A, B and C is therefore the true byte, up to that chance.
     Returns (B's output, B's per-block output offsets, index of B's first block,
     complete blocks, boolean array: the byte is trusted).
     """
@@ -244,7 +256,9 @@ def decode_window(buf: bytes, chain: list[tuple[int, int, int]], window_descript
     ib, (out_b, cum_b) = b
     if ib - ia >= len(cum_a):
         raise PipelineError("the first decoding stopped before the second one started")
-    c = _decode_from(buf, complete, ib, window_descriptor, window_size, 2, ALT_REPEAT_OFFSETS)
+    # C's output has B's length (block output sizes do not depend on the history).
+    wd_c, ws_c = _window(window_size + len(out_b) + 3)
+    c = _decode_from(buf, complete, ib, wd_c, ws_c, 2, (ws_c, ws_c - 1, ws_c - 2))
     if c is None:
         raise PipelineError("the third decoding could not start where the second did")
     out_c, _ = c
