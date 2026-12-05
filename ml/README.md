@@ -160,6 +160,26 @@ reference rasters per grid), so reruns do not download again.
   reads a 1.1 document unchanged. Examples: `docs/examples/result_v1.0.json`,
   `docs/examples/result_v1.1_challenge4.json`; checker: `pipeline.result.shape_errors`.
 
+**Version 1.1 members** (written by `pipeline.challenge`; `job_id` = `challenge4_<name>`,
+layer and file URLs under `/layers/challenge4/<name>/`):
+
+- Top level (`period_*`, `stats`, `polygons`, `layers`) = the long pair 2018->2025,
+  so a 1.0 client shows the mandatory map. Its features carry the 1.0 properties
+  (`cause` = presumed cause, `became` and `confidence` null) plus every field of the
+  loss GeoJSON (`year`, `dating`, `presumed_cause`, `cause_confidence`, ...).
+- `periods`: one entry per pair, for period selection: `id` (`"2018_2019"`), `kind`
+  (`annual` | `period`), `year` (after-year, null for the long pair), `period_before`,
+  `period_after`, `forest_mask`, `stats` (same keys as the top level; annual loss =
+  loss first detected in that pair), `layers` (`before_rgb`, `after_rgb`,
+  `loss_mask`, `bounds`), `polygons_url` (GeoJSON of that period, for export).
+- `area`: `name`, `kind` (`district` | `aoi`), `area_km2`, `domain_km2`, `epsg`, `source`.
+- `downloads`: URLs of `loss_geojson`, `loss_period_geojson`, `tree_cover_tif`,
+  `loss_year_tif`, `summary_csv`, `loss_year_png`.
+- `summary`: `by_year` and `by_cause`, rows of the summary CSV (`year`,
+  `presumed_cause`, `area_ha`, `polygons`).
+- `legend`: `loss_year` = colour of each year in `loss_year.png`, plus `undated`.
+- `notes`: list of plain-language caveats to show next to the map.
+
 ## Challenge 4: districts, annual loss 2018-2025
 
 The official brief (Challenge 4): Zaamin district (Jizzakh) and Bostanlyk district

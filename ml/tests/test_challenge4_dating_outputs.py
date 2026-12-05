@@ -163,3 +163,12 @@ def test_lookup_refuses_non_loss_pixels():
 def test_bit_helper():
     assert bit(np.array([5], np.uint16), 2).tolist() == [True]
     assert bit(np.array([5], np.uint16), 1).tolist() == [False]
+
+
+def test_period_only_mode_is_undated():
+    pairs = make_pairs(2018, 2025, annual=False)
+    assert [(p.idx, p.before, p.after, p.kind) for p in pairs] == [(0, 2018, 2025, "period")]
+    assert pairs[0].mask_year == 2020
+    loss = np.array([[1, 0]], np.uint16)
+    ly = date_loss(loss, pairs)
+    assert ly.tolist() == [[config.C4_LOSSYEAR_UNDATED, config.C4_LOSSYEAR_NONE]]

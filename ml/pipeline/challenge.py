@@ -371,6 +371,11 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
         "Global tree-cover masks under-detect open juniper (archa) woodland; loss outside the mask is not mapped.",
         "Terrain shadows on steep north-facing slopes are not corrected.",
     ]
+    if args.pairs == "period":
+        msg = (f"Only the {y0}->{y1} pair was run (--pairs period): annual pairs were not computed, so no loss "
+               "is dated (year null, dating 'undated', loss_year value 1).")
+        notes.insert(1, msg)
+        warnings.append(msg)
     summary = {"by_year": [r for r in rows if r["group"] == "district" and r["presumed_cause"] == "all"],
                "by_cause": [r for r in rows if r["group"] == "district" and r["year"] == "all"]}
     extra = {
