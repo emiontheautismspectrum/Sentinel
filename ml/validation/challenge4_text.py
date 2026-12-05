@@ -321,15 +321,19 @@ def _district_section(load, d: str) -> str:
               _credits_table(run)]
     summ = _csv(R / d / f"summary_{d}.csv")
     years = [r["year"] for r in summ if r["group"] == "district" and r["presumed_cause"] == "all"]
+    rad = load(R / "radiometry" / f"{d}.json") or {}
+    dndvi = _steps([x for x in rad.get("rows", []) if x.get("cached_tiles")], "NDVI")
     rows = []
     for y in years:
         cells = []
         for c in ("fire", "logging", "degradation", "all"):
             r = next((x for x in summ if x["group"] == "district" and x["year"] == y and x["presumed_cause"] == c), None)
             cells.append(f"{float(r['area_ha']):.2f} ({r['polygons']})" if r else "n/a")
-        rows.append([y, *cells])
-    lines += ["", "Loss by year and presumed cause, ha (polygons):", "",
-              _table(["Year", "Fire", "Logging", "Degradation", "All"], rows)]
+        rows.append([y, *cells, f"{dndvi[int(y)]:+.3f}" if y.isdigit() and int(y) in dndvi else ""])
+    lines += ["", "Loss by year and presumed cause, ha (polygons); last column: change of the median NDVI of stable "
+                  "forest from the year before (radiometric check above), a district-wide shift that moves every pixel "
+                  "of the pair towards or away from the dNDVI threshold:", "",
+              _table(["Year", "Fire", "Logging", "Degradation", "All", "Stable-forest NDVI change"], rows)]
     pair_rows = [r for r in summ if r["group"].startswith("pair_")]
     if pair_rows:
         lines += ["", "Mandatory pair " + pair_rows[0]["year"] + ": " + "; ".join(
@@ -366,7 +370,8 @@ def _district_section(load, d: str) -> str:
                       f"built-up on half or more of a {cx['ring_m']:g} m ring around them (WorldCover 2020); by "
                       "presumed cause: " + (", ".join(f"{k} {v['polygons']} ({v['area_ha']} ha)" for k, v in
                                                      cx["farmland_context_by_cause"].items()) or "none")
-                  + (". These are probably orchards, shelterbelts or trees in villages, not natural forest, that "
+                  + ("." if not cx["farmland_context_polygons"] else
+                     ". These are probably orchards, shelterbelts or trees in villages, not natural forest, that "
                      "the forest-context filter did not remove (the ring is wider than its 30 m)." if s4 else
                      ". These are probably orchards, shelterbelts or trees in villages, not natural forest; this run "
                      "has no forest-context filter.")]
@@ -493,10 +498,12 @@ LIMITS = """### Limitations (Challenge 4)
   the construction signal (NDBI up by >= 0.10 and a road within 200 m -> logging, "clearing/construction"), fixed
   before the runs. It misses construction far from mapped OSM roads and can call a burned slope next to a road
   clearing when FIRMS is not available.
-- **Year-to-year brightness.** Median B02 over stable forest differs between years by up to about 0.01 (see the
-  radiometric tables), without a link to the L2A processing baseline; the cause (haze or dust, drought, sun and
-  view geometry) was not identified and nothing is rescaled. A brighter "after" year lowers the dNDVI of every
-  pixel of that pair, so loss per year partly follows the brightness of the years, not only real change.
+- **Year-to-year shifts of the whole composite.** Median B02 and NDVI of stable forest change from year to year
+  (radiometric tables; NDVI column of the year tables), and the BOA offset is not the cause (see the conclusion
+  there); haze or dust, drought, sun and view geometry and the number of clear observations were not separated, and
+  nothing is rescaled. An "after" year with lower forest NDVI lowers the dNDVI of every pixel of that pair, so the
+  loss mapped per year partly follows these shifts: years with the largest NDVI drop are the years with the most
+  mapped loss and with no matching Hansen loss. The annual dating is therefore weakest exactly in those years.
 - **Archa (open juniper) under-detection.** Loss is only searched inside WorldCover tree cover; global masks miss
   much open juniper woodland (see the check above), so loss there is missed.
 - **Terrain shadows** on steep north-facing slopes are not corrected (no DEM illumination mask); different sun
