@@ -174,3 +174,23 @@ def test_recall_interval_counts_loss_the_sample_may_have_missed():
     assert "predicted_no_loss (100 points" in r["ci_notes"]["recall"]
     # Precision does not depend on unseen loss: its interval stays the Wilson one.
     assert r["precision_ci"] == pytest.approx([0.7225, 1.0], abs=1e-4)
+
+
+def test_interpreter_agreement_and_kappa():
+    from validation.reference_points import agreement
+
+    # 50 decided points: 20 both loss, 5 a-loss/b-no_loss, 10 a-no_loss/b-loss, 15 both no_loss:
+    # p_o = 0.7, p_a(loss) = 0.5, p_b(loss) = 0.6, p_e = 0.5, kappa = 0.4. Plus 3 points a is unsure about.
+    pairs = [("loss", "loss")] * 20 + [("loss", "no_loss")] * 5 + [("no_loss", "loss")] * 10 \
+        + [("no_loss", "no_loss")] * 15 + [("unsure", "loss")] * 3
+    ids = [f"P{i:03d}" for i in range(len(pairs))]
+    a = {i: x for i, (x, _) in zip(ids, pairs)}
+    b = {i: y for i, (_, y) in zip(ids, pairs)}
+    r = agreement(a, b, ids)
+    assert (r["points"], r["both_decided"], r["both_decided_agree"], r["identical"]) == (53, 50, 35, 35)
+    assert r["kappa"] == pytest.approx(0.4)
+    assert r["table"]["unsure|loss"] == 3 and r["table"]["no_loss|loss"] == 10
+    assert len(r["disagree_decided"]) == 15
+    # One label used by both: chance agreement is 1, kappa undefined and flagged.
+    one = agreement({"P1": "loss", "P2": "loss"}, {"P1": "loss", "P2": "loss"}, ["P1", "P2"])
+    assert one["kappa"] is None and "single label" in one["kappa_note"]

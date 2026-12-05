@@ -120,3 +120,32 @@ def test_scaling_section_without_composites_and_when_fine(tmp_path, monkeypatch)
     _scaling_json(tmp_path)
     txt = report.section_scaling()
     assert "no gross scaling error" in txt and "1.5x" in txt and "Stale" not in txt
+
+
+def test_labelling_block_reports_agreement_and_strata(tmp_path, monkeypatch):
+    import json
+
+    from training import report
+
+    pts = [{"id": f"P{i:03d}", "stratum": "predicted_loss" if i < 4 else "predicted_no_loss",
+            "lon": 68.0 + i / 1000, "lat": 39.0} for i in range(8)]
+    meta = {"points": pts, "allocation": {"predicted_loss": 4, "predicted_no_loss": 4}}
+    (tmp_path / "points_uz_x.json").write_text(json.dumps(meta), encoding="utf-8")
+
+    def write(name, labels):
+        rows = ["point_id,lon,lat,label"] + [f"{p['id']},{p['lon']},{p['lat']},{lab}" for p, lab in zip(pts, labels)]
+        (tmp_path / name).write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    write("ann_labels_uz_x.csv", ["loss", "loss", "unsure", "loss", "loss", "no_loss", "no_loss", "no_loss"])
+    write("bot_labels_uz_x.csv", ["loss", "loss", "loss", "loss", "no_loss", "no_loss", "no_loss", "no_loss"])
+    write("labels_uz_x.csv", ["loss", "loss", "loss", "loss", "no_loss", "no_loss", "no_loss", "no_loss"])
+    monkeypatch.setitem(report.LEVEL1_NOTES, "uz_x", {
+        "interpreters": {"ann": "Ann (human)", "bot": "Bot (AI)"}, "adjudicated_by": "bot",
+        "seen_before_labelling": {"bot": ["P004"]}, "labelling": "Bot saw P004 first."})
+    ref = {"labels_csv": "labels_uz_x.csv", "models": {"rf": {"mapped_loss_points": 0}}}
+    txt = "\n".join(report.labelling_block("uz_x", tmp_path, meta, ref))
+    assert "Two interpreters labelled the sheet independently: Ann (human), Bot (AI). Bot saw P004 first." in txt
+    # 7 points both decided, 6 agree; P004 is the disagreement and was seen first.
+    assert "both decided (loss or no_loss) on 7, agreeing on 6" in txt and "Decided disagreements: P004" in txt
+    assert "P004 is one of these disagreements" in txt
+    assert "Bot (AI)'s on 8 of 8 points" in txt and "Ann (human) 6 of 7" in txt

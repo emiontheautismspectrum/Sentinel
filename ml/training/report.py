@@ -5,13 +5,14 @@
 Everything between the STAGE2 markers is generated from the files below; the only
 fixed text is explanation (method notes, limitations, the ca_kazakhstan_1 and
 ca_kazakhstan_2 notes, whose spectral figures were measured once from those AOIs'
-composites):
+composites, and LEVEL1_NOTES on how each Level 1 sheet was labelled):
 - data/ukraine/manifest_*.json, data/training/pixels_*.json, label_check_*.json,
   scaling_check.json, eval_l3.json (Level 3); the tiles' georeferencing (distances);
 - ml/artifacts/<rf version>.json (threshold, val metrics, feature importances);
 - data/results/ca_*__{threshold,rf}/metrics.json (Level 2), and hansen_loss.tif,
   forest_before.tif, dndvi.tif of the threshold runs (reference patch sizes);
-- data/label_sheets/<aoi>/points_<aoi>.json and reference_<aoi>.json (Level 1).
+- data/label_sheets/<aoi>/points_<aoi>.json, reference_<aoi>.json, labels_<aoi>.csv and
+  each interpreter's <name>_labels_<aoi>.csv (Level 1).
 Missing inputs are reported as "not run" instead of failing.
 """
 
@@ -506,9 +507,149 @@ def small_ref_patches(aois: list[str]) -> dict | None:
     return {"patches": total, "small": small, "small_area_share": small_area / area}
 
 
+# How each Level 1 sheet was labelled, as stated by the owner (2026-12-05). Fixed text, printed
+# only while the AOI has a result. Each interpreter's own labels: <key>_labels_<aoi>.csv next to
+# the sheet; the adjudicated labels: labels_<aoi>.csv.
+LEVEL1_NOTES = {
+    "uz_test_zaamin": {
+        "interpreters": {"emi": "Emi (human)", "claude": "Claude (AI)"},
+        "adjudicated_by": "claude",
+        "seen_before_labelling": {"claude": ["P001", "P002"]},
+        "labelling": ("The second interpreter, Claude, is an AI, not a human. Before labelling it saw the first two "
+                      "records of `points_uz_test_zaamin.json` (P001 and P002, both in the predicted_no_loss "
+                      "stratum, with their stratum and both models' predictions); it labelled the other 98 points "
+                      "blind to strata and model outputs. The disagreements were adjudicated by Claude itself "
+                      "(`labels_uz_test_zaamin.csv`, reasons in `label_review_uz_test_zaamin.csv`), so the final "
+                      "labels are not independent of interpreter 2."),
+        "loss_stratum": ("the predicted-loss stratum ({ha:.1f} ha) is a single obvious 2022 burn, mapped as 4 "
+                         "adjacent patches within about 1 km, so every loss point in the sample comes from one event"),
+    },
+}
+
+
+def _l1_lead(aoi: str, pts: dict | None, ref: dict) -> str:
+    """The headline for one AOI: precision with its interval, and how well recall is known."""
+    def cell(v, ci):
+        return _f(v) + (f" [{', '.join(map(_f, ci))}]" if ci else "")
+
+    thr, rf = ref["models"]["threshold"], ref["models"]["rf"]
+    text = (f"`{aoi}`: threshold precision {cell(thr['precision'], thr['precision_ci'])} on the "
+            f"{thr['mapped_loss_points']} labelled points it maps as loss"
+            + (" (against labels that are not independent of an AI interpreter, see the labelling note below)."
+               if LEVEL1_NOTES.get(aoi, {}).get("labelling") else "."))
+    rc = thr.get("recall_ci")
+    if rc and rc[1] - rc[0] >= 0.5:
+        n_h = ref["points_used_per_stratum"]
+        zero = [h for h, k in ref["reference_loss_points_per_stratum"].items() if not k and n_h.get(h)]
+        why = []
+        note = LEVEL1_NOTES.get(aoi, {}).get("loss_stratum")
+        if note and pts:
+            px_ha = pts.get("pixel_size_m", config.PIXEL_SIZE_M) ** 2 / 1e4
+            why.append(note.format(ha=ref["stratum_pixels"].get("predicted_loss", 0) * px_ha))
+        if zero:
+            why.append("no reference loss was found among the " + " and ".join(
+                f"{n_h[h]} points of the {h} stratum ({ref['stratum_pixels'][h]:,} pixels)" for h in zero)
+                + ", so the sample cannot say how much loss the model misses")
+        text += (f" Recall is poorly constrained, {cell(thr['recall'], rc)}" + (": " + "; ".join(why) if why else "")
+                 + ". F1 inherits this, so the F1 values below are not a headline measure for this AOI.")
+    if rf["mapped_loss_points"] == 0:
+        text += (f" RF maps loss at none of the points (recall {cell(rf['recall'], rf['recall_ci'])}), so the F1 "
+                 "difference cannot favour it.")
+    return text
+
+
+def labelling_block(aoi: str, d: Path, pts: dict | None, ref: dict) -> list[str]:
+    """Who labelled the sheet, how far the interpreters agree, and how their labels sit in
+    the strata. Empty if fewer than two interpreter files exist."""
+    from validation.reference_points import LABEL_CATEGORIES, agreement, read_sheet_labels
+
+    files = sorted(d.glob(f"*_labels_{aoi}.csv"))
+    if len(files) < 2 or pts is None:
+        return []
+    info = LEVEL1_NOTES.get(aoi, {})
+    names = info.get("interpreters", {})
+    out = ["", f"#### Labelling of `{aoi}`", ""]
+    try:
+        labs = {f.name[: -len(f"_labels_{aoi}.csv")]: read_sheet_labels(d / f"points_{aoi}.json", f)[1]
+                for f in files}
+        final = read_sheet_labels(d / f"points_{aoi}.json", d / ref["labels_csv"])[1]
+    except Exception as exc:  # a file of another sheet version: say so instead of comparing
+        return out + [f"Interpreter files could not be compared: {exc}."]
+    ids = [p["id"] for p in pts["points"]]
+    show = {k: names.get(k, k) for k in labs}
+    if info.get("labelling"):
+        count = {2: "Two", 3: "Three"}.get(len(labs), str(len(labs)))
+        out += [f"**Limitation.** {count} interpreters labelled the sheet independently: "
+                f"{', '.join(show[k] for k in names if k in labs)}. " + info["labelling"], ""]
+    keys = [k for k in names if k in labs] + [k for k in labs if k not in names]  # documented order first
+    a, b = keys[0], keys[1]
+    ag = agreement(labs[a], labs[b], ids)
+    word = {"": "empty"}
+    unsure = {k: sum(labs[k].get(i) == "unsure" for i in ids) for k in keys}
+    alloc = ", ".join(f"{n} in {h}" for h, n in pts.get("allocation", {}).items())
+    text = (f"Agreement, {show[a]} vs {show[b]} (counts over the {ag['points']} sample points, {alloc}, not "
+            f"weighted by area): the same label on {ag['identical']}; both decided (loss or no_loss) on "
+            f"{ag['both_decided']}, agreeing on {ag['both_decided_agree']} "
+            f"({ag['both_decided_agree'] / ag['both_decided']:.0%})" if ag["both_decided"] else
+            f"Agreement, {show[a]} vs {show[b]}: no point decided by both")
+    if ag["both_decided"]:
+        text += (f", Cohen's kappa {_f(ag['kappa'], 2)}" if ag["kappa"] is not None else
+                 f", Cohen's kappa {ag.get('kappa_note', 'undefined')}")
+    text += "; unsure: " + ", ".join(f"{show[k]} {unsure[k]}" for k in keys) + "."
+    seen = {k: [i for i in info.get("seen_before_labelling", {}).get(k, []) if i in ag["disagree_decided"]]
+            for k in keys}
+    if ag["disagree_decided"]:
+        text += f" Decided disagreements: {', '.join(ag['disagree_decided'])}."
+    for k, s in seen.items():
+        if s:
+            text += (f" Of the points {show[k]} saw before labelling, {', '.join(s)} "
+                     f"{'is one of these disagreements' if len(s) == 1 else 'are among these disagreements'}.")
+    out += [text, "", _table((f"{show[a]} \\ {show[b]}", *(word.get(c, c) for c in LABEL_CATEGORIES)),
+                             [[word.get(x, x), *(ag["table"][f"{x}|{y}"] for y in LABEL_CATEGORIES)]
+                              for x in LABEL_CATEGORIES])]
+    adj = info.get("adjudicated_by")
+    same = {k: sum(labs[k].get(i, "") == final.get(i, "") for i in ids) for k in keys}
+    out += ["", f"Final labels (`{ref['labels_csv']}`" + (f", adjudicated by {show.get(adj, adj)}" if adj else "")
+            + "): the same as " + ", ".join(f"{show[k]}'s on {same[k]} of {len(ids)} points" for k in keys) + "."]
+    # How each interpreter's decided labels sit in the strata, i.e. against the union of both maps.
+    strata = sorted({p["stratum"] for p in pts["points"]})
+    rows, match = [], []
+    for k, lab in [*labs.items(), ("final", final)]:
+        cnt = {h: {c: 0 for c in LABEL_CATEGORIES} for h in strata}
+        for p in pts["points"]:
+            cnt[p["stratum"]][lab.get(p["id"], "")] += 1
+        rows.append([show.get(k, k), *(" / ".join(str(cnt[h][c]) for c in LABEL_CATEGORIES) for h in strata)])
+        dec = [p for p in pts["points"] if lab.get(p["id"]) in ("loss", "no_loss")]
+        hit = sum((lab[p["id"]] == "loss") == (p["stratum"] == "predicted_loss") for p in dec)
+        match.append(f"{show.get(k, k)} {hit} of {len(dec)}")
+    which = (" (here the threshold map, because RF maps loss at none of the points)"
+             if ref["models"]["rf"]["mapped_loss_points"] == 0 else "")
+    out += ["", "Labels by stratum (loss / no_loss / unsure / empty):", "",
+            _table(("Labels", *strata), rows), "",
+            "Decided labels that agree with the stratum, that is with the models' map" + which + ": "
+            + ", ".join(match) + "."]
+    return out
+
+
+def labelling_limits() -> str:
+    """Limitation bullets for Level 1 sheets whose labelling is documented in LEVEL1_NOTES."""
+    out = []
+    for aoi, info in LEVEL1_NOTES.items():
+        d = config.LABEL_SHEET_DIR / aoi
+        if not (d / f"reference_{aoi}.json").exists() or len(list(d.glob(f"*_labels_{aoi}.csv"))) < 2:
+            continue
+        out.append(f"\n- **Level 1 labels of `{aoi}` are not independent of an AI interpreter.** {info['labelling']} "
+                   "Precision there is measured against these labels; recall is poorly constrained (see Level 1).")
+    return "".join(out)
+
+
 def section_l1() -> tuple[str, bool | None]:
     out = ["### Level 1: Uzbekistan, manually labelled reference points", ""]
-    rows, verdicts, pending, notes = [], [], [], []
+    rows, verdicts, pending, notes, leads, blocks = [], [], [], [], [], []
+
+    def cell(v, ci):
+        return _f(v) + (f" [{', '.join(map(_f, ci))}]" if ci else "")
+
     for aoi, (before, after) in config.LEVEL1_AOIS.items():
         d = config.LABEL_SHEET_DIR / aoi
         pts, ref = _load(d / f"points_{aoi}.json"), _load(d / f"reference_{aoi}.json")
@@ -530,11 +671,12 @@ def section_l1() -> tuple[str, bool | None]:
                 f"sheet with {len(pts['points'])} points generated ({pts['allocation']}), labels pending"
                 if pts else "sheet not generated"))
             continue
+        leads.append(_l1_lead(aoi, pts, ref))
+        blocks += labelling_block(aoi, d, pts, ref)
         for m in MODELS:
             r = ref["models"][m]
-            rows.append([f"`{aoi}`", m, f"{_f(r['precision'])} [{', '.join(map(_f, r['precision_ci'] or []))}]",
-                         f"{_f(r['recall'])} [{', '.join(map(_f, r['recall_ci'] or []))}]",
-                         f"{_f(r['f1'])} [{', '.join(map(_f, r['f1_ci'] or []))}]",
+            rows.append([f"`{aoi}`", m, cell(r["precision"], r["precision_ci"]), cell(r["recall"], r["recall_ci"]),
+                         cell(r["f1"], r["f1_ci"]),
                          f"{ref['points_used']} used, {ref['excluded_unsure']} unsure, "
                          f"{ref['excluded_unlabelled']} unlabelled"])
             for k, note in r.get("ci_notes", {}).items():
@@ -548,6 +690,7 @@ def section_l1() -> tuple[str, bool | None]:
         rows.append([f"`{aoi}`", "rf - threshold", "", "", f"{_f(d.get('estimate'))} [{', '.join(map(_f, ci or []))}]",
                      "paired bootstrap"])
     if rows:
+        out += [p for lead in leads for p in (lead, "")]
         out.append(_table(("AOI", "Model", "Precision [95% CI]", "Recall [95% CI]", "F1 [95% CI]", "Points"), rows))
         out += ["", "Design-based estimates with stratum weights (Stehman 2014; Olofsson et al. 2014), strata = "
                 "union of both models' predicted loss vs the rest of the forest domain. Precision and recall "
@@ -557,6 +700,7 @@ def section_l1() -> tuple[str, bool | None]:
                 "above 0. Source: `data/label_sheets/<aoi>/reference_<aoi>.json`."]
         if notes:
             out += ["", "Degenerate intervals (read these with care):", ""] + [f"- {n}" for n in notes]
+        out += blocks
     if pending:
         out += ([""] if rows else []) + [f"- {p}" for p in pending]
     # Context only, not the Level 1 verdict: the same runs scored against Hansen.
@@ -648,7 +792,7 @@ LIMITATIONS = """### Limitations of the stage 2 comparison
 - **Different forest masks.** Ukraine: Hansen treecover2000 >= 30 % without earlier loss; Central Asia and
   Uzbekistan: WorldCover 2021 tree cover, which includes open woodland and orchards.
 - **Small samples.** {samples} Level 1 confidence intervals are wide; a difference between the models inside
-  them is not evidence that one is better."""
+  them is not evidence that one is better.{labelling}"""
 
 
 def train_coverage() -> str:
@@ -703,7 +847,8 @@ def render(rf_version: str = config.RF_VERSION) -> str:
     l2_txt, l2 = section_l2(rf_version)
     l1_txt, l1 = section_l1()
     parts = [section_verdict(l3, l2, l1), section_data(rf_meta), section_scaling(), l3_txt, l2_txt, l1_txt,
-             section_importances(rf_meta), LIMITATIONS.format(train_coverage=train_coverage(), samples=sample_sizes())]
+             section_importances(rf_meta), LIMITATIONS.format(train_coverage=train_coverage(), samples=sample_sizes(),
+                                                    labelling=labelling_limits())]
     return "\n\n".join(parts)
 
 

@@ -49,13 +49,15 @@ def tiles_for_bounds(west: float, south: float, east: float, north: float, step:
     return [tile_name(lat, lon) for lat in lats for lon in lons]
 
 
-def landcover(grid: Grid, cache_dir: Path = config.CACHE_DIR) -> np.ndarray:
-    """WorldCover class codes on the grid (uint8, 0 = no data). Cached per grid."""
-    cache = cache_dir / "reference" / f"worldcover_{config.WORLDCOVER_YEAR}_{grid.key()}.tif"
+def landcover(grid: Grid, cache_dir: Path = config.CACHE_DIR, year: int = config.WORLDCOVER_YEAR) -> np.ndarray:
+    """WorldCover class codes of `year` (2020 or 2021) on the grid (uint8, 0 = no data). Cached per grid."""
+    if year not in config.WORLDCOVER_URLS:
+        raise PipelineError(f"No ESA WorldCover map for {year} (available: {sorted(config.WORLDCOVER_URLS)}).")
+    cache = cache_dir / "reference" / f"worldcover_{year}_{grid.key()}.tif"
     if cache.exists():
         with rasterio.open(cache) as src:
             return src.read(1)
-    urls = [config.WORLDCOVER_URL.format(tile=t) for t in tiles_for_bounds(*grid_bounds_wgs84(grid))]
+    urls = [config.WORLDCOVER_URLS[year].format(tile=t) for t in tiles_for_bounds(*grid_bounds_wgs84(grid))]
     classes, used = warp_tiles_to_grid(urls, grid, src_nodata=config.WORLDCOVER_NODATA)
     if not used:
         raise PipelineError("No ESA WorldCover tile exists for this AOI (outside the product's coverage?).")
@@ -63,6 +65,6 @@ def landcover(grid: Grid, cache_dir: Path = config.CACHE_DIR) -> np.ndarray:
     return classes
 
 
-def forest_mask(grid: Grid, cache_dir: Path = config.CACHE_DIR) -> np.ndarray:
-    """True where WorldCover 2021 says Tree cover."""
-    return landcover(grid, cache_dir) == config.WORLDCOVER_TREE_CLASS
+def forest_mask(grid: Grid, cache_dir: Path = config.CACHE_DIR, year: int = config.WORLDCOVER_YEAR) -> np.ndarray:
+    """True where WorldCover `year` (default 2021) says Tree cover."""
+    return landcover(grid, cache_dir, year) == config.WORLDCOVER_TREE_CLASS

@@ -152,6 +152,117 @@ reference rasters per grid), so reruns do not download again.
 - Layer URLs are `/layers/<run_id>/<name>.png`; the files are in
   `data/results/<run_id>/`, so the backend serves that folder under `/layers/`.
 - `bounds` = `[[south, west], [north, east]]` in EPSG:4326 of the PNGs.
+- **Schema versions.** A document without `schema_version` is version 1.0 (what
+  `pipeline.run` writes, exactly the keys above). Version 1.1 (Challenge 4 district
+  results, below) only adds optional members: `schema_version: "1.1"`, extra feature
+  properties, `cause` = presumed cause instead of null, and `periods`, `area`,
+  `downloads`, `summary`, `legend`, `notes`. A 1.0 reader that ignores unknown keys
+  reads a 1.1 document unchanged. Examples: `docs/examples/result_v1.0.json`,
+  `docs/examples/result_v1.1_challenge4_annual.json` (all pairs, `uz_control_ugam`),
+  `docs/examples/result_v1.1_challenge4.json` (Zaamin, 2018->2025 only); checker: `pipeline.result.shape_errors`.
+  Both are real results with the polygon list cut to 3.
+
+**Version 1.1 members** (written by `pipeline.challenge`; `job_id` = `challenge4_<name>`,
+layer and file URLs under `/layers/challenge4/<name>/`):
+
+- Top level (`period_*`, `stats`, `polygons`, `layers`) = the long pair 2018->2025,
+  so a 1.0 client shows the mandatory map. Its features carry the 1.0 properties
+  (`cause` = presumed cause, `became` and `confidence` null) plus every field of the
+  loss GeoJSON (`year`, `dating`, `presumed_cause`, `cause_confidence`, ...).
+- `periods`: one entry per pair, for period selection: `id` (`"2018_2019"`), `kind`
+  (`annual` | `period`), `year` (after-year, null for the long pair), `period_before`,
+  `period_after`, `forest_mask`, `stats` (same keys as the top level; annual loss =
+  loss first detected in that pair), `layers` (`before_rgb`, `after_rgb`,
+  `loss_mask`, `bounds`), `polygons_url` (GeoJSON of that period, for export).
+- `area`: `name`, `kind` (`district` | `aoi`), `area_km2`, `domain_km2`, `epsg`, `source`.
+- `downloads`: URLs of `loss_geojson`, `loss_period_geojson`, `tree_cover_tif`,
+  `loss_year_tif`, `summary_csv`, `loss_year_png`.
+- `summary`: `by_year` and `by_cause`, rows of the summary CSV (`year`,
+  `presumed_cause`, `area_ha`, `polygons`).
+- `legend`: `loss_year` = colour of each year in `loss_year.png`, plus `undated`.
+- `notes`: list of plain-language caveats to show next to the map.
+
+## Challenge 4: districts, annual loss 2018-2025
+
+The official brief (Challenge 4): Zaamin district (Jizzakh) and Bostanlyk district
+(Tashkent), forest loss 2018-2025 down to 0.1-0.5 ha, loss year, presumed cause.
+
+```powershell
+python -m pipeline.challenge --district zaamin --dry-run            # estimate time + openEO credits first
+python -m pipeline.challenge --district zaamin --pairs period       # mandatory 2018->2025 pair only
+python -m pipeline.challenge --district zaamin --years 2018-2025    # annual pairs + 2018->2025
+python -m validation.challenge4 hansen --district zaamin            # accuracy vs Hansen GFC
+python -m validation.challenge4 label-sheet --district bostanlyk    # blank sheet for manual labels
+python -m validation.c4_archa --district all                        # Dynamic World vs WorldCover check
+python -m validation.c4_context --run zaamin                         # land cover around each loss polygon
+python -m validation.challenge4 report                              # "Challenge 4" section of docs/validation.md
+```
+
+Flags: `--district zaamin|bostanlyk|all` or `--aoi <file>` (same product on one AOI),
+`--years 2018-2025`, `--season 07-01/08-31`, `--min-patch-ha X`, `--pairs all|period`,
+`--no-firms`, `--no-osm`, `--dry-run`, `--allow-long` (run although the dry-run
+estimate is over 60 min), `--interactive` (allow an openEO browser login; by default
+the command never prompts and uses client credentials or the stored refresh token).
+
+**Rules fixed before any July-August run** (`config.py`, `pipeline/cause.py`):
+- Composites strictly **July-August** (`C4_SEASON`; snow until May-June, grass
+  senescence later). `pipeline.run`, its tests and the Level 1 AOIs keep June-August.
+- dNDVI threshold **-0.20**, unchanged (`DNDVI_THRESHOLD`).
+- Minimum patch: run `uz_control_ugam` (no Hansen loss 2001-2025) through the whole
+  product at 0.1 ha; if the area it maps as loss is under 1 ha, the default is
+  0.1 ha, otherwise 0.5 ha (`C4_MIN_PATCH_*`). Result in `docs/validation.md`.
+- Forest mask of a pair: ESA WorldCover **2020** (v100) for pairs that start before
+  2021, WorldCover 2021 (v200) otherwise (`config.baseline_mask_year`). WorldCover 2021
+  misses forest cleared in 2018-2020. The two maps come from different algorithm
+  versions, so their difference is mostly not real change.
+
+**Study areas.** `ml/aois/districts/{zaamin,bostanlyk}.geojson` from geoBoundaries
+(UZB ADM2, CC BY 3.0 IGO; `python ml/tools/fetch_districts.py`, details in
+`ml/aois/districts/SOURCE.md`). Grid: UTM 42N, 10 m, aligned to 10 km. Processing
+domain: district & (WorldCover 2020 OR 2021 tree cover, grown by 100 m), rounded up to
+1 km cells; imagery is requested only for those cells, per 10 km tile.
+
+**Composites** (`pipeline/c4/composites.py`). One openEO batch job per year on CDSE:
+`SENTINEL2_L2A`, July-August, the same SCL classes removed as in `pipeline.run`,
+per-pixel median and the count of clear observations computed on the backend (the
+district is far too large to download every scene), one GeoTIFF per tile. Cached per
+tile and year in `data/cache/c4/composites/` (`tiles.json` lists every job's credits
+and timings); reruns request only missing tiles. Because the per-scene offset checks
+of the local path cannot run on a backend composite, every year's median over tree
+cover must be plausible (B02 <= 0.08: an un-removed offset would add 0.1). CDSE ran
+two batch jobs at a time in our tests (more gave HTTP 429), so jobs are capped at two
+and retried on 429. Sentinel-2 L2A exists in CDSE for July-August 2018 over both
+districts (Collection 1, processing baseline 05.00; checked in the STAC catalogue).
+
+**Detection, dating** (`pipeline/c4/series.py`, `dating.py`). Every consecutive pair
+2018->2019 ... 2024->2025 and 2018->2025 runs the `threshold_v1` rule with its pair's
+forest mask; the minimum patch filter (4-connected) runs over the whole district. A
+pixel's year is the after-year of the first annual pair in which it is detected;
+pixels found only in 2018->2025 are undated. No month: one composite per year.
+
+**Presumed cause** (`pipeline/cause.py`, rules in its docstring, written before any
+result): fire if mean dNBR >= 0.27 or a FIRMS hotspot within 1 km between the two
+composites; logging if not fire, mean dNDVI <= -0.30 and (Polsby-Popper >= 0.4 or an
+OSM road/track within 200 m); otherwise degradation; plus `cause_confidence` and
+`cause_evidence`. FIRMS needs `FIRMS_MAP_KEY` in `ml/.env`
+(https://firms.modaps.eosdis.nasa.gov/api/map_key/); without it, or if FIRMS or
+Overpass fail, the run continues with `firms_checked` / `roads_checked` = false. It is
+a presumption, not a verified cause: no field data.
+
+**Outputs** (`data/results/challenge4/<district>/`):
+
+| File | Content |
+|---|---|
+| `tree_cover_<d>.tif` | uint8, band 1 = baseline forest mask (WorldCover 2020), band 2 = WorldCover 2021; 1 tree, 0 not, 255 outside the district; EPSG:32642, 10 m |
+| `loss_year_<d>.tif` | uint16: 2019-2025 year of first detection, 1 = undated (only 2018->2025), 0 = no loss, 255 = no data (outside the district, or tree cover of either WorldCover map that no pair assessed: no clear observation in both years, or tree only in WorldCover 2021 when only pairs starting before 2021 ran, as with `--pairs period`) |
+| `loss_<d>.geojson` | EPSG:4326, one feature per connected region of one loss year: `id, district, year, dating, period_before, period_after, area_ha` (UTM), `presumed_cause, cause_confidence, cause_evidence, mean_dndvi, mean_dnbr` (dNBR = NBR before - after), `firms_count, firms_checked, roads_checked` |
+| `loss_2018_2025_<d>.geojson` | the mandatory pair alone; `year` = most common loss year of its pixels (`dating = majority_of_annual`) or null |
+| `periods/loss_<pair>.geojson` | loss first detected in each annual pair (for period selection) |
+| `summary_<d>.csv` | area (ha) and polygon count by year x presumed cause, totals, the 2018-2025 pair, per OSM protected area when OSM has one |
+| `layers/*.png` | EPSG:3857 overlays: `rgb_<year>`, `loss_<pair>`, `loss_year`; downsampled so the longer side is at most 4096 px (RGB block mean, loss block max) |
+| `result.json` | schema 1.1: top level = the 2018->2025 pair, `periods` = every pair with stats, layers and polygon URL |
+| `run.json`, `dry_run.json` | runtime, openEO jobs and credits (all jobs behind the composites used, and those started by this run), plausibility, FIRMS/OSM status; dry-run estimate (a district run needs one for the same years and season) |
+| `pairs_{raw,loss,decidable}.tif`, `series_*` | per-pair bit masks (intermediate, reused by reruns and the accuracy report) |
 
 ## What each step does
 
@@ -424,7 +535,13 @@ intervals (Wilson score intervals for precision, recall and the loss share, with
 the effective sample size of the stratified estimate; bootstrap for F1), excluding
 "unsure" points (and counting them). Degenerate intervals (an estimate of 0 or 1,
 no design variance, an empty denominator, a zero-width bootstrap) are flagged in
-`ci_notes` and listed in the report.
+`ci_notes` and listed in the report. When two or more interpreters' own files
+`<name>_labels_<aoi>.csv` sit next to the sheet, the report adds their agreement
+(identical labels, and on the points both decided the share agreeing and Cohen's
+kappa, as sample counts) and each interpreter's labels by stratum. Who labelled a
+sheet, what they saw and who adjudicated is recorded in `LEVEL1_NOTES` in
+`training/report.py` and printed as a limitation. For `uz_test_zaamin` the second
+interpreter and the adjudicator was Claude (AI).
 
 ## Deviations from the brief
 

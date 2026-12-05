@@ -252,7 +252,51 @@ Note on `ca_kazakhstan_1`: the Hansen 2023 loss (436 ha in the domain) is not vi
 
 ### Level 1: Uzbekistan, manually labelled reference points
 
-- `uz_test_zaamin` (2021-06-01/2021-08-31 vs 2022-06-01/2022-08-31): sheet with 100 points generated ({'predicted_loss': 50, 'predicted_no_loss': 50}), labels pending
+`uz_test_zaamin`: threshold precision 1.000 [0.926, 1.000] on the 48 labelled points it maps as loss (against labels that are not independent of an AI interpreter, see the labelling note below). Recall is poorly constrained, 1.000 [0.185, 1.000]: the predicted-loss stratum (10.3 ha) is a single obvious 2022 burn, mapped as 4 adjacent patches within about 1 km, so every loss point in the sample comes from one event; no reference loss was found among the 50 points of the predicted_no_loss stratum (63,468 pixels), so the sample cannot say how much loss the model misses. F1 inherits this, so the F1 values below are not a headline measure for this AOI. RF maps loss at none of the points (recall 0.000 [0.000, 0.074]), so the F1 difference cannot favour it.
+
+| AOI | Model | Precision [95% CI] | Recall [95% CI] | F1 [95% CI] | Points |
+|---|---|---|---|---|---|
+| `uz_test_zaamin` | threshold | 1.000 [0.926, 1.000] | 1.000 [0.185, 1.000] | 1.000 [1.000, 1.000] | 98 used, 2 unsure, 0 unlabelled |
+| `uz_test_zaamin` | rf | n/a | 0.000 [0.000, 0.074] | 0.000 [0.000, 0.000] | 98 used, 2 unsure, 0 unlabelled |
+| `uz_test_zaamin` | rf - threshold |  |  | -1.000 [-1.000, -1.000] | paired bootstrap |
+
+Design-based estimates with stratum weights (Stehman 2014; Olofsson et al. 2014), strata = union of both models' predicted loss vs the rest of the forest domain. Precision and recall intervals: Wilson score intervals with the effective sample size of the stratified estimate (at most the number of points behind it); F1 interval from a stratified bootstrap; the F1 difference has a paired bootstrap interval, and RF counts as better only when that interval is above 0. Source: `data/label_sheets/<aoi>/reference_<aoi>.json`.
+
+Degenerate intervals (read these with care):
+
+- `uz_test_zaamin` threshold precision: degenerate (estimate 1): Wilson interval with n = 48 points
+- `uz_test_zaamin` threshold recall: degenerate (estimate 1): Wilson interval with n = 48 points; lower end widened from 0.9259 to 0.1854: no reference loss point in predicted_no_loss (50 points, 63,468 pixels); up to the Wilson upper bound of loss there could be missed by the model
+- `uz_test_zaamin` threshold f1: zero width: every resample gives 1
+- `uz_test_zaamin` rf precision: undefined: no point in the denominator
+- `uz_test_zaamin` rf recall: degenerate (estimate 0): Wilson interval with n = 48 points
+- `uz_test_zaamin` rf f1: zero width: every resample gives 0
+- `uz_test_zaamin` rf - threshold F1: zero width: every resample gives -1
+
+#### Labelling of `uz_test_zaamin`
+
+**Limitation.** Two interpreters labelled the sheet independently: Emi (human), Claude (AI). The second interpreter, Claude, is an AI, not a human. Before labelling it saw the first two records of `points_uz_test_zaamin.json` (P001 and P002, both in the predicted_no_loss stratum, with their stratum and both models' predictions); it labelled the other 98 points blind to strata and model outputs. The disagreements were adjudicated by Claude itself (`labels_uz_test_zaamin.csv`, reasons in `label_review_uz_test_zaamin.csv`), so the final labels are not independent of interpreter 2.
+
+Agreement, Emi (human) vs Claude (AI) (counts over the 100 sample points, 50 in predicted_loss, 50 in predicted_no_loss, not weighted by area): the same label on 63; both decided (loss or no_loss) on 65, agreeing on 62 (95%), Cohen's kappa 0.90; unsure: Emi (human) 30, Claude (AI) 5. Decided disagreements: P001, P003, P017. Of the points Claude (AI) saw before labelling, P001 is one of these disagreements.
+
+| Emi (human) \ Claude (AI) | loss | no_loss | unsure | empty |
+|---|---|---|---|---|
+| loss | 37 | 3 | 4 | 0 |
+| no_loss | 0 | 25 | 0 | 0 |
+| unsure | 7 | 22 | 1 | 0 |
+| empty | 1 | 0 | 0 | 0 |
+
+Final labels (`labels_uz_test_zaamin.csv`, adjudicated by Claude (AI)): the same as Emi (human)'s on 66 of 100 points, Claude (AI)'s on 97 of 100 points.
+
+Labels by stratum (loss / no_loss / unsure / empty):
+
+| Labels | predicted_loss | predicted_no_loss |
+|---|---|---|
+| Claude (AI) | 45 / 0 / 5 / 0 | 0 / 50 / 0 / 0 |
+| Emi (human) | 41 / 0 / 8 / 1 | 3 / 25 / 22 / 0 |
+| final | 48 / 0 / 2 / 0 | 0 / 50 / 0 / 0 |
+
+Decided labels that agree with the stratum, that is with the models' map (here the threshold map, because RF maps loss at none of the points): Claude (AI) 95 of 95, Emi (human) 66 of 69, final 98 of 98.
+
 - `uz_demo_namangan` (2023-06-01/2023-08-31 vs 2024-06-01/2024-08-31): sheet with 100 points generated ({'predicted_loss': 50, 'predicted_no_loss': 50}), labels pending
 
 For context only (not the Level 1 result): the same runs scored against Hansen, which at these AOIs misses shrub and orchard clearing and is 30 m.
@@ -298,4 +342,140 @@ Impurity importances favour features that are correlated with each other (the th
   Uzbekistan: WorldCover 2021 tree cover, which includes open woodland and orchards.
 - **Small samples.** Level 2 has 4 AOIs in 2 countries (Kazakhstan, Kyrgyzstan; none in Tajikistan, see HOLDOUT.md). Level 1 has 100 points in `uz_test_zaamin`, 100 points in `uz_demo_namangan`. Level 1 confidence intervals are wide; a difference between the models inside
   them is not evidence that one is better.
+- **Level 1 labels of `uz_test_zaamin` are not independent of an AI interpreter.** The second interpreter, Claude, is an AI, not a human. Before labelling it saw the first two records of `points_uz_test_zaamin.json` (P001 and P002, both in the predicted_no_loss stratum, with their stratum and both models' predictions); it labelled the other 98 points blind to strata and model outputs. The disagreements were adjudicated by Claude itself (`labels_uz_test_zaamin.csv`, reasons in `label_review_uz_test_zaamin.csv`), so the final labels are not independent of interpreter 2. Precision there is measured against these labels; recall is poorly constrained (see Level 1).
 <!-- STAGE2:END -->
+
+## Challenge 4: district loss 2018-2025
+
+<!-- CHALLENGE4:START (generated by `python -m validation.challenge4 report`, do not edit by hand) -->
+Generated from `data/results/challenge4/` by `python -m validation.challenge4 report`. Brief: Zaamin and Bostanlyk districts, forest loss 2018-2025, July-August composites, loss year and presumed cause; accuracy against Hansen GFC and manual points with precision, recall and F1 (no plain accuracy).
+
+### Minimum patch size (rule fixed before the runs)
+
+Rule (`config.C4_MIN_PATCH_*`, written down before any July-August run): run `uz_control_ugam` (no Hansen loss 2001-2025) through the whole product (7 annual pairs + 2018->2025, July-August composites) with a 0.1 ha minimum patch; its false-positive area is everything the product maps as loss there (dated + undated). Under 1 ha -> default 0.1 ha, otherwise 0.5 ha. The dNDVI threshold stays -0.20.
+
+| AOI | Min patch, ha | Mapped loss (dated + undated), ha | Polygons | By year (ha) | 2018->2025 pair, ha |
+|---|---|---|---|---|---|
+| `uz_control_ugam` | 0.1 | 2.11 | 21 | 2019: 0.23, 2023: 0.56, 2025: 0.80, undated: 0.52 | 0.99 |
+| `uz_control_ugam` | 0.5 | 0.53 | 1 | undated: 0.53 | 0.53 |
+| `uz_demo_bostanliq` | 0.1 | 2.98 | 14 | 2021: 1.98, 2022: 0.10, 2024: 0.15, 2025: 0.30, undated: 0.45 | 0.86 |
+| `uz_demo_bostanliq` | 0.5 | 1.09 | 1 | 2021: 1.09 | 0.00 |
+
+**Decision:** control false-positive area at 0.1 ha = 2.11 ha (not under 1 ha) -> default minimum patch **0.5 ha** (`config.C4_MIN_PATCH_HA = 0.5`). `uz_control_ugam` and `uz_demo_bostanliq` are hold-out AOIs (`ml/aois/HOLDOUT.md`): this selection between two pre-set values was made on the control at the owner's request, so the control is no longer untouched for the minimum patch size of the Challenge 4 product. `uz_demo_bostanliq` only reports the effect; it decided nothing.
+
+Loss in the decidable forest of each pair, Hansen GFC / ours, ha (pairs where either is non-zero; the 2018_2025 pair overlaps the annual ones): `uz_control_ugam` at 0.1 ha: 2018_2019 0.00 / 0.23, 2022_2023 0.00 / 0.66, 2024_2025 0.00 / 0.80, 2018_2025 0.00 / 0.99; `uz_control_ugam` at 0.5 ha: 2018_2025 0.00 / 0.53; `uz_demo_bostanliq` at 0.1 ha: 2020_2021 0.00 / 1.98, 2021_2022 0.00 / 0.10, 2023_2024 0.00 / 0.15, 2024_2025 5.64 / 0.30, 2018_2025 3.22 / 0.86; `uz_demo_bostanliq` at 0.5 ha: 2020_2021 0.00 / 1.09, 2024_2025 5.64 / 0.00, 2018_2025 3.22 / 0.00. At the default size the product maps much less than Hansen in `uz_demo_bostanliq`: 2024_2025 (Hansen by year 2025: 5.64 ha; 0.38 ha of it pass the threshold before the patch filter); 2018_2025 (Hansen by year 2025: 3.22 ha; 0.03 ha of it pass the threshold before the patch filter). A Hansen loss year is a calendar year, while the after-composite ends on 31 August, so Hansen loss from September on cannot appear in our pair; whether that explains it was not checked against later imagery.
+
+### Zaamin district
+
+Dry run (2026-12-05T10:22:06Z): domain 1428.2 km2 in 37 tiles; one year ~3594 input megapixels. Estimate for 8 years: 115.1 min, ~602.4 credits; only 2018->2025: 28.8 min, ~150.6 credits (limit 60 min; 2 jobs at once). Calibration jobs: uz_test_zaamin 117 s / 9 credits, district tile 180 s / 5 credits. The estimate extrapolates from these two jobs; backend time per input megapixel varies between jobs (here 3.42 and 0.94 s/MP of wall time), so it is a rough figure.
+Second estimate from whole-district jobs already run (bostanlyk 2018, bostanlyk 2025, zaamin 2018, zaamin 2025; the slowest one, with the start-up time from the uz_test_zaamin job): ~13.6 min and ~18.3 credits per year; all pairs 70.1 min (~146.4 credits), only 2018->2025 17.5 min (~36.6 credits). Decision uses the measured estimate: all pairs over the limit, 2018->2025 only within the limit.
+
+Run: pairs = period, min patch 0.5 ha, 3 openEO jobs incl. the dry-run calibration tile (3.7-11.6 min per job, two at a time), 35 credits; local processing of the last (re)run 2.9 min. Only the 2018->2025 pair was run (the annual series is over the time limit), so no loss is dated. Undated loss: 25.33 ha. FIRMS checked: False (FIRMS_MAP_KEY not set); roads checked: True (ok); forest units: Zaamin National Park, Zaamin State Reserve, Kusavli-Say Nature Reserve.
+
+| Year | Median B02 over tree cover | Median B08 | Mean clear obs. | Forest without clear obs. |
+|---|---|---|---|---|
+| 2018 | 0.044 | 0.280 | 20.0 | 0.0000 |
+| 2025 | 0.057 | 0.274 | 22.9 | 0.0000 |
+
+Loss by year and presumed cause, ha (polygons):
+
+| Year | Fire | Logging | Degradation | All |
+|---|---|---|---|---|
+| undated | 3.03 (4) | 8.67 (13) | 13.63 (6) | 25.33 (23) |
+| all | 3.03 (4) | 8.67 (13) | 13.63 (6) | 25.33 (23) |
+
+Mandatory pair 2018-2025: fire 3.03 ha (4); logging 8.67 ha (13); degradation 13.63 ha (6); all 25.33 ha (23).
+
+Forest units: Kusavli-Say Nature Reserve; Zaamin National Park; Zaamin State Reserve
+
+Land-cover context (`validation.c4_context`, descriptive): 11 of 23 polygons (8.19 of 25.33 ha) have cropland or built-up on half or more of a 100 m ring around them (WorldCover 2020); by presumed cause: logging 8 (5.93 ha), fire 3 (2.26 ha). These are probably orchards, shelterbelts or trees in villages, not natural forest; the product keeps them because WorldCover maps them as tree cover.
+
+Agreement with Hansen GFC-2025-v1.13 (reference, not ground truth):
+
+| Pair | Hansen years | Mask | Domain, ha | Loss in pair mask, ha | Loss Hansen, ha | Strict P | Strict R | Strict F1 | 30 m P | 30 m R | 30 m F1 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2018_2025 | 2018-2025 | WorldCover 2020 | 13337.6 | 25.33 | 5.74 | 0.142 | 0.625 | 0.231 | 0.220 | 0.915 | 0.354 |
+
+### Bostanlyk district
+
+Dry run (2026-12-05T10:25:07Z): domain 3744.6 km2 in 79 tiles; one year ~4107 input megapixels. Estimate for 8 years: 906.8 min, ~1569.6 credits; only 2018->2025: 226.7 min, ~392.4 credits (limit 60 min; 2 jobs at once). Calibration jobs: uz_test_zaamin 117 s / 9 credits, district tile 331 s / 5 credits. The estimate extrapolates from these two jobs; backend time per input megapixel varies between jobs (here 3.42 and 3.29 s/MP of wall time), so it is a rough figure.
+Second estimate from whole-district jobs already run (bostanlyk 2018, bostanlyk 2025, zaamin 2018, zaamin 2025; the slowest one, with the start-up time from the uz_test_zaamin job): ~15.2 min and ~20.9 credits per year; all pairs 93.3 min (~167.3 credits), only 2018->2025 23.3 min (~41.8 credits). Decision uses the measured estimate: all pairs over the limit, 2018->2025 only within the limit.
+
+Run: pairs = period, min patch 0.5 ha, 3 openEO jobs incl. the dry-run calibration tile (5.7-19.8 min per job, two at a time), 54 credits; local processing of the last (re)run 4.5 min. Only the 2018->2025 pair was run (the annual series is over the time limit), so no loss is dated. Undated loss: 163.53 ha. FIRMS checked: False (FIRMS_MAP_KEY not set); roads checked: True (ok); forest units: unnamed protected area (OSM way 224008729), unnamed protected area (OSM way 224444321), Urungach, Ugam-Chatkal National Park, Ugam-Chatkal Biosphere Reserve, Besh-Aral State Nature Reserve, Sayram-Ugam State National Nature Park, Chatkal Biosphere Reserve, Kara-Buura Nature Park.
+
+| Year | Median B02 over tree cover | Median B08 | Mean clear obs. | Forest without clear obs. |
+|---|---|---|---|---|
+| 2018 | 0.044 | 0.299 | 18.4 | 0.0000 |
+| 2025 | 0.058 | 0.298 | 21.6 | 0.0000 |
+
+Loss by year and presumed cause, ha (polygons):
+
+| Year | Fire | Logging | Degradation | All |
+|---|---|---|---|---|
+| undated | 75.35 (53) | 68.34 (58) | 19.84 (15) | 163.53 (126) |
+| all | 75.35 (53) | 68.34 (58) | 19.84 (15) | 163.53 (126) |
+
+Mandatory pair 2018-2025: fire 75.35 ha (53); logging 68.34 ha (58); degradation 19.84 ha (15); all 163.53 ha (126).
+
+Forest units: Besh-Aral State Nature Reserve; Chatkal Biosphere Reserve; Kara-Buura Nature Park; Sayram-Ugam State National Nature Park; Ugam-Chatkal Biosphere Reserve; Ugam-Chatkal National Park; Urungach; unnamed protected area (OSM way 224008729); unnamed protected area (OSM way 224444321)
+
+Land-cover context (`validation.c4_context`, descriptive): 18 of 126 polygons (17.21 of 163.53 ha) have cropland or built-up on half or more of a 100 m ring around them (WorldCover 2020); by presumed cause: fire 10 (11.43 ha), logging 7 (5.27 ha), degradation 1 (0.51 ha). These are probably orchards, shelterbelts or trees in villages, not natural forest; the product keeps them because WorldCover maps them as tree cover.
+
+Agreement with Hansen GFC-2025-v1.13 (reference, not ground truth):
+
+| Pair | Hansen years | Mask | Domain, ha | Loss in pair mask, ha | Loss Hansen, ha | Strict P | Strict R | Strict F1 | 30 m P | 30 m R | 30 m F1 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2018_2025 | 2018-2025 | WorldCover 2020 | 22772.5 | 163.53 | 7.84 | 0.011 | 0.231 | 0.021 | 0.025 | 0.258 | 0.045 |
+
+### Manual validation
+
+`uz_test_zaamin`, 2021-06-01/2021-08-31 vs 2022-06-01/2022-08-31 (**June-August** composites: the sheet was made for the stage 1/2 run, not for the July-August Challenge 4 maps, and its labels are not re-scored against them). Numbers as produced by `validation.reference_points` in the review-fix session (file `reference_uz_test_zaamin.json`, 2026-12-05 06:26 UTC), not recomputed: 98 points used (2 unsure); threshold precision 1.000 [0.926, 1.000], recall 1.000 [0.185, 1.000], F1 1.000 [1.000, 1.000] (95 % intervals; precision is the headline, recall is poorly constrained; second interpreter and adjudicator: Claude, see Level 1 above). This is an AOI of 16 km2 inside the Zaamin district, not the district.
+
+Bostanlyk: a new sheet `c4_bostanlyk_2018_2025` from the Bostanlyk district run (points spread over the whole forest domain): 60 points, strata {'predicted_loss': 30, 'predicted_no_loss': 30}, pair 2018-07-01/2018-08-31 vs 2025-07-01/2025-08-31, July-August composites, min patch 0.5 ha, pair chosen as given (2018_2025; the run holds 1 pair(s)). **Not labelled yet**; no Bostanlyk precision or recall exists. Open the HTML sheet, label, Export CSV, then run `python -m validation.reference_points`.
+
+### Archa under-detection check (Dynamic World vs WorldCover 2020)
+
+| District | WorldCover 2020 tree, ha | Dynamic World Jul-Aug 2018 trees, ha | DW trees outside WorldCover, ha | Added | WorldCover tree not DW, ha | DW images |
+|---|---|---|---|---|---|---|
+| zaamin | 13346 | 15395 | 5738 | +43.0% | 3689 | 48 |
+| bostanlyk | 22788 | 37888 | 20426 | +89.6% | 5327 | 86 |
+
+Dynamic World (most frequent label of July-August 2018 = trees) maps substantial tree cover that WorldCover 2020 leaves out, most of all in Bostanlyk; loss there is not mapped by this product. The mask was not switched: Dynamic World has its own errors (it also misses WorldCover trees, last column), and a switch needs its own check.
+
+### Limitations (Challenge 4)
+
+- **Presumed cause without field data.** Fire / logging / degradation come from fixed rules on dNBR, dNDVI, shape,
+  roads and fire hotspots, written before the results and never checked on the ground or tuned.
+- **Fire hotspots not checked** in these runs (no `FIRMS_MAP_KEY`): fire relies on dNBR alone, so small or
+  low-severity fires are likely labelled degradation or logging.
+- **Tree cover outside forest.** WorldCover "tree cover" includes orchards, shelterbelts and trees in villages in
+  the irrigated plains; loss there is mapped like forest loss (see the land-cover context per district).
+- **What the largest polygons are (runs of 2026-12-05).** A look at the RGB layers (40 m) around the five largest
+  polygons of each district, not a validation sample and not counted anywhere: in Bostanlyk two are tree rows in
+  a river valley next to fields, two are inside towns and one is a site with new buildings in the mountains; in
+  Zaamin three are on dark (shaded) mountain slopes in the national park (labelled degradation, low confidence;
+  real thinning, drought or illumination cannot be told apart at this scale) and two are trees in villages. Most
+  mapped loss is therefore tree loss, but much of it is not loss of forest stands, and the agreement with Hansen
+  (trees > 5 m) is low, especially in Bostanlyk.
+- **Fire rule and construction.** dNBR rises whenever vegetation gives way to bare soil or buildings, so trees
+  replaced by construction can be labelled fire (three of the five largest Bostanlyk polygons). The rule was fixed
+  before the runs and is not changed here; FIRMS hotspots would help to confirm real fires.
+- **Brighter 2025 composite.** Median B02 over tree cover is higher in 2025 than in 2018 in every area run (see the
+  plausibility tables; about +0.01). Whether this is atmosphere (dust, haze) or processing (2018 = Collection 1
+  reprocessing, 2025 = current processing) was not determined; it can push dark forest pixels over the dNDVI
+  threshold in the 2018->2025 pair.
+- **Archa (open juniper) under-detection.** Loss is only searched inside WorldCover tree cover; global masks miss
+  much open juniper woodland (see the check above), so loss there is missed.
+- **Terrain shadows** on steep north-facing slopes are not corrected (no DEM illumination mask); different sun
+  angles between years can create false NDVI drops. July-August keeps the sun high, which limits but does not remove this.
+- **2018 data**: Sentinel-2 L2A Collection 1 (processing baseline 05.00) from CDSE, no fallback was needed.
+- **Hansen is an imperfect reference**: 30 m, trees taller than 5 m, annual, partly missing open woodland; agreement
+  with it is not accuracy, and Hansen maps little loss here, so its precision / recall are unstable.
+- **Mask switch at 2021.** Pairs before 2021 use WorldCover 2020, later ones 2021; the 2021 map holds more tree
+  cover (different algorithm), so later pairs search a larger area.
+- **Backend composites.** The per-scene offset checks of `pipeline.run` cannot run; only the plausibility of
+  each yearly composite over tree cover is checked.
+- **No month.** One composite per year dates loss to a year (between two summers), not a month.
+- **Dating detail.** A patch that grew over two years is split into two polygons (one per year); patches found
+  only in 2018->2025 are undated and may be slow change or loss outside the decidable pixels of the annual pairs.
+<!-- CHALLENGE4:END -->
