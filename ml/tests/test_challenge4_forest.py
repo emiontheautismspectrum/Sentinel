@@ -159,3 +159,36 @@ def test_radiometry_verdict_uses_level_and_baselines(monkeypatch, tmp_path):
     assert "0.0080 in B02" in txt
     rows[2]["B02"] = 0.14
     assert "must be checked" in ct._radiometry_section(load)
+
+
+def test_firms_chunks_of_five_days_and_errors_without_key(tmp_path, monkeypatch):
+    from datetime import date
+
+    from pipeline.c4 import ancillary
+
+    calls = []
+
+    class Resp:
+        def __init__(self, status, text):
+            self.status_code, self.text = status, text
+
+    def fake_get(url, timeout, headers):
+        calls.append(url)
+        if "/BAD/" in url:
+            return Resp(400, "Invalid day range. Expects [1..5]. secretkey123")
+        return Resp(200, "latitude,longitude,acq_date\n40.0,68.5,2020-07-03\n")
+
+    monkeypatch.setenv("FIRMS_MAP_KEY", "secretkey123")
+    monkeypatch.setattr(ancillary.requests, "get", fake_get)
+    monkeypatch.setattr(config, "FIRMS_SOURCES", ("MODIS_SP",))
+    hs = ancillary.firms_hotspots((68.0, 39.5, 68.9, 40.1), date(2020, 7, 1), date(2020, 7, 12), 32642,
+                                  cache_dir=tmp_path)
+    assert hs.checked and len(calls) == 3  # 5 + 5 + 2 days
+    assert all(u.rstrip("/").split("/")[-2] in ("5", "2") for u in calls)
+    hs2 = ancillary.firms_hotspots((68.0, 39.5, 68.9, 40.1), date(2020, 7, 1), date(2020, 7, 12), 32642,
+                                   cache_dir=tmp_path)
+    assert len(calls) == 3 and len(hs2.points_utm) == len(hs.points_utm)  # answers cached
+    monkeypatch.setattr(config, "FIRMS_SOURCES", ("BAD",))
+    bad = ancillary.firms_hotspots((68.0, 39.5, 68.9, 40.1), date(2020, 7, 1), date(2020, 7, 3), 32642,
+                                   cache_dir=tmp_path)
+    assert not bad.checked and "Expects [1..5]" in bad.note and "secretkey123" not in bad.note

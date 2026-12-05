@@ -61,37 +61,49 @@ def firms_hotspots(bbox_wgs84, start: date, end: date, epsg: int, enabled: bool 
     pts, dates = [], []
     folder = cache_dir / "firms" / hashlib.sha256(area.encode()).hexdigest()[:12]
     folder.mkdir(parents=True, exist_ok=True)
+    chunks = []
+    for source in config.FIRMS_SOURCES:
+        day = start
+        while day <= end:
+            days = min(config.FIRMS_MAX_DAYS, (end - day).days + 1)
+            chunks.append((source, day, days))
+            day += timedelta(days=days)
+
+    def fetch(chunk) -> str:
+        source, day, days = chunk
+        cache = folder / f"{source}_{day.isoformat()}_{days}.csv"
+        if cache.exists():
+            return cache.read_text(encoding="utf-8")
+        url = config.FIRMS_AREA_URL.format(key=key, source=source, area=area, days=days, date=day.isoformat())
+        r = requests.get(url, timeout=120, headers={"User-Agent": USER_AGENT})
+        if r.status_code == 200 and r.text.lower().startswith("latitude"):
+            text = r.text
+        elif r.status_code == 200 and r.text.strip() == "":
+            text = ""
+        else:  # the API explains errors in plain text; the key never appears in it, but redact anyway
+            why = " ".join(r.text.replace(key, "***").split())[:120]
+            raise RuntimeError(f"{source} {day}: HTTP {r.status_code}: {why or 'unexpected answer'}")
+        cache.write_text(text, encoding="utf-8")
+        return text
+
     try:
-        for source in config.FIRMS_SOURCES:
-            day = start
-            while day <= end:
-                days = min(config.FIRMS_MAX_DAYS, (end - day).days + 1)
-                cache = folder / f"{source}_{day.isoformat()}_{days}.csv"
-                if cache.exists():
-                    text = cache.read_text(encoding="utf-8")
-                else:
-                    url = config.FIRMS_AREA_URL.format(key=key, source=source, area=area, days=days, date=day.isoformat())
-                    r = requests.get(url, timeout=120, headers={"User-Agent": USER_AGENT})
-                    if r.status_code != 200 or not r.text.lower().startswith("latitude"):
-                        if r.status_code == 200 and r.text.strip() == "":
-                            text = ""
-                        else:
-                            raise RuntimeError(f"{source} {day}: HTTP {r.status_code}, unexpected answer")
-                    else:
-                        text = r.text
-                    cache.write_text(text, encoding="utf-8")
-                for row in csv.DictReader(io.StringIO(text)):
-                    d = date.fromisoformat(row["acq_date"])
-                    if start <= d <= end:
-                        x, y = to_utm.transform(float(row["longitude"]), float(row["latitude"]))
-                        pts.append(Point(x, y))
-                        dates.append(d)
-                day += timedelta(days=days)
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=config.FIRMS_WORKERS) as ex:
+            texts = list(ex.map(fetch, chunks))
+        for text in texts:
+            for row in csv.DictReader(io.StringIO(text)):
+                d = date.fromisoformat(row["acq_date"])
+                if start <= d <= end:
+                    x, y = to_utm.transform(float(row["longitude"]), float(row["latitude"]))
+                    pts.append(Point(x, y))
+                    dates.append(d)
     except (requests.RequestException, RuntimeError, KeyError, ValueError) as exc:
         msg = str(exc) if isinstance(exc, RuntimeError) else exc.__class__.__name__
         log.warning("FIRMS request failed (%s): fire hotspots are not checked (firms_checked = false).", msg)
         return Hotspots(False, [], [], f"FIRMS request failed ({msg})")
-    log.info("FIRMS: %d hotspots %s..%s", len(pts), start, end)
+    log.info("FIRMS: %d hotspots %s..%s (%d requests of <= %d days, %s)", len(pts), start, end, len(chunks),
+             config.FIRMS_MAX_DAYS, ", ".join(config.FIRMS_SOURCES))
     return Hotspots(True, pts, dates)
 
 
