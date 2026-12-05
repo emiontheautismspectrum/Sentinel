@@ -634,11 +634,18 @@ def labelling_block(aoi: str, d: Path, pts: dict | None, ref: dict) -> list[str]
     return out
 
 
+def sheet_dir(aoi: str) -> Path:
+    """Files of a Level 1 sheet: the copy in docs/validation/labels/<aoi>/ (in git) when it holds the sheet,
+    else data/label_sheets/<aoi>/."""
+    d = config.VALIDATION_DOC.parent / "validation" / "labels" / aoi
+    return d if (d / f"points_{aoi}.json").exists() else config.LABEL_SHEET_DIR / aoi
+
+
 def labelling_limits() -> str:
     """Limitation bullets for Level 1 sheets whose labelling is documented in LEVEL1_NOTES."""
     out = []
     for aoi, info in LEVEL1_NOTES.items():
-        d = config.LABEL_SHEET_DIR / aoi
+        d = sheet_dir(aoi)
         if not (d / f"reference_{aoi}.json").exists() or len(list(d.glob(f"*_labels_{aoi}.csv"))) < 2:
             continue
         out.append(f"\n- **Level 1 labels of `{aoi}` are not independent of an AI interpreter.** {info['labelling']} "
@@ -654,7 +661,7 @@ def section_l1() -> tuple[str, bool | None]:
         return _f(v) + (f" [{', '.join(map(_f, ci))}]" if ci else "")
 
     for aoi, (before, after) in config.LEVEL1_AOIS.items():
-        d = config.LABEL_SHEET_DIR / aoi
+        d = sheet_dir(aoi)
         pts, ref = _load(d / f"points_{aoi}.json"), _load(d / f"reference_{aoi}.json")
         if pts and _stale(pts.get("rf_model_sha256")):
             pending.append(f"`{aoi}`: the sheet was drawn with another RF model file; regenerate it "
@@ -700,7 +707,8 @@ def section_l1() -> tuple[str, bool | None]:
                 "intervals: Wilson score intervals with the effective sample size of the stratified estimate "
                 "(at most the number of points behind it); F1 interval from a stratified bootstrap; the F1 "
                 "difference has a paired bootstrap interval, and RF counts as better only when that interval is "
-                "above 0. Source: `data/label_sheets/<aoi>/reference_<aoi>.json`."]
+                "above 0. Source: `reference_<aoi>.json` in `docs/validation/labels/<aoi>/` (copies of the sheet's "
+                "files, in git) when present, else in `data/label_sheets/<aoi>/`."]
         if notes:
             out += ["", "Degenerate intervals (read these with care):", ""] + [f"- {n}" for n in notes]
         out += blocks
@@ -835,7 +843,7 @@ def sample_sizes() -> str:
     countries = sorted({a.stem.split("_")[1].capitalize() for a, _, _ in aois})
     l1 = []
     for aoi in config.LEVEL1_AOIS:
-        pts = _load(config.LABEL_SHEET_DIR / aoi / f"points_{aoi}.json")
+        pts = _load(sheet_dir(aoi) / f"points_{aoi}.json")
         if pts:
             l1.append(f"{len(pts['points'])} points in `{aoi}`")
     return (f"Level 2 has {len(aois)} AOIs in {len(countries)} countries ({', '.join(countries)}; none in "

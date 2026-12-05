@@ -377,8 +377,9 @@ def main(argv=None) -> int:
     s.add_argument("--n", type=int, default=60)
     s.add_argument("--pair", default=None, help="pair id such as 2022_2023 (default: largest mapped loss)")
     rp = sub.add_parser("report")
-    rp.add_argument("--zaamin-reference", type=Path,
-                    default=config.LABEL_SHEET_DIR / "uz_test_zaamin" / "reference_uz_test_zaamin.json",
+    zref = config.ML_DIR.parent / "docs" / "validation" / "labels" / "uz_test_zaamin" / "reference_uz_test_zaamin.json"
+    rp.add_argument("--zaamin-reference", type=Path,  # the copy in git first, else the sheet folder under data/
+                    default=zref if zref.exists() else config.LABEL_SHEET_DIR / "uz_test_zaamin" / "reference_uz_test_zaamin.json",
                     help="Level 1 result of uz_test_zaamin (validation.reference_points output)")
     a = ap.parse_args(argv)
     try:

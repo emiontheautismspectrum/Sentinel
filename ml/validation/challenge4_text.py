@@ -11,7 +11,6 @@ from __future__ import annotations
 import csv
 import json
 import math
-from datetime import datetime, timezone
 from pathlib import Path
 
 from pipeline import config
@@ -661,13 +660,16 @@ def _manual_section(load, zaamin_ref: Path | None) -> str:
     lines = ["### Manual validation", ""]
     ref = load(zaamin_ref) if zaamin_ref and zaamin_ref.exists() else None
     if ref:
-        stamp = datetime.fromtimestamp(zaamin_ref.stat().st_mtime, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        try:  # the path in the repository (the copy in docs/validation/labels/), else the file name
+            shown = zaamin_ref.resolve().relative_to(config.ML_DIR.parent.resolve()).as_posix()
+        except ValueError:
+            shown = zaamin_ref.name
         thr = ref["models"]["threshold"]
         lines.append(
             f"`uz_test_zaamin`, {ref['period_before']} vs {ref['period_after']} (**June-August** composites: the sheet "
             "was made for the stage 1/2 run, not for the July-August Challenge 4 maps, and its labels are not "
             "re-scored against them). Numbers as produced by `validation.reference_points` in the review-fix "
-            f"session (file `{zaamin_ref.name}`, {stamp}), not recomputed: {ref['points_used']} points used "
+            f"session (file `{shown}`), not recomputed: {ref['points_used']} points used "
             f"({ref['excluded_unsure']} unsure); threshold precision {_f(thr['precision'])} {_ci(thr['precision_ci'])}, "
             f"recall {_f(thr['recall'])} {_ci(thr['recall_ci'])}, F1 {_f(thr['f1'])} {_ci(thr['f1_ci'])} (95 % intervals; "
             "precision is the headline, recall is poorly constrained; second interpreter and adjudicator: Claude, "
