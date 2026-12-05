@@ -225,5 +225,11 @@ __marimo__/
 # Sentinel ML pipeline
 /data/
 ml/.env
-# RF model files (large); the rf_<version>.json next to them is kept in git
-ml/artifacts/*.joblib
+
+# Local-only files
+.idea/
+vibe-wise-universal/
+.vibe-wise/
+Sentinel-main.zip
+results.zip
+deploy/docker-compose.override.yml
