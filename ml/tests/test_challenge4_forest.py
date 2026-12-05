@@ -207,7 +207,7 @@ def test_firms_waits_for_the_transaction_window(tmp_path, monkeypatch):
 
     from pipeline.c4 import ancillary
 
-    status = iter([4990, 4990, 0, 0])  # full, full, then free
+    status = iter([4990, 4990, 0, 0, 0])  # full, full, then free (one read after the refusal)
     data = iter([(400, "Exceeding allowed transaction limit."), (200, "latitude,longitude,acq_date\n"),
                  (200, "latitude,longitude,acq_date\n")])
     sent = []
@@ -236,3 +236,79 @@ def test_firms_waits_for_the_transaction_window(tmp_path, monkeypatch):
     hs = ancillary.firms_hotspots((68.0, 39.5, 68.9, 40.1), date(2020, 7, 1), date(2020, 7, 10), 32642,
                                   cache_dir=tmp_path)
     assert hs.checked and len(sent) == 3  # no data request while the key was full; the refused one repeated
+
+
+class _Resp:
+    def __init__(self, status, text, js=None):
+        self.status_code, self.text, self._js = status, text, js
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self._js
+
+
+def _firms(monkeypatch, tmp_path, fake_get, days, workers=1):
+    from datetime import date, timedelta
+
+    from pipeline.c4 import ancillary
+
+    monkeypatch.setenv("FIRMS_MAP_KEY", "k")
+    monkeypatch.setattr(ancillary.requests, "get", fake_get)
+    monkeypatch.setattr(ancillary.time, "sleep", lambda s: None)
+    monkeypatch.setattr(config, "FIRMS_SOURCES", ("MODIS_SP",))
+    monkeypatch.setattr(config, "FIRMS_WORKERS", workers)
+    start = date(2020, 7, 1)
+    return ancillary.firms_hotspots((68.0, 39.5, 68.9, 40.1), start, start + timedelta(days=days - 1), 32642,
+                                    cache_dir=tmp_path)
+
+
+def test_firms_bad_status_answer_fails_fast(tmp_path, monkeypatch):
+    sent = []
+
+    for answer, note in [({"error": "Invalid API call."}, "no transaction limit"), (["x"], "unexpected answer")]:
+        def fake_get(url, timeout, headers, answer=answer):
+            if "mapkey_status" in url:
+                return _Resp(200, "", answer)
+            sent.append(url)
+            return _Resp(200, "latitude,longitude,acq_date\n")
+
+        hs = _firms(monkeypatch, tmp_path, fake_get, 5)
+        assert not hs.checked and note in hs.note and not sent
+
+
+def test_firms_full_status_after_a_refusal_is_not_an_invalid_key(tmp_path, monkeypatch):
+    # each batch overshoots: refused, then the status shows the key full; three such rounds must not end the fetch
+    status = iter([0, 4990, 4990, 0, 4990, 4990, 0, 4990, 4990, 0])
+    data = iter([(400, "Exceeding allowed transaction limit.")] * 3 + [(200, "latitude,longitude,acq_date\n")] * 2)
+    sent = []
+
+    def fake_get(url, timeout, headers):
+        if "mapkey_status" in url:
+            return _Resp(200, "", {"current_transactions": next(status), "transaction_limit": 5000})
+        sent.append(url)
+        return _Resp(*next(data))
+
+    hs = _firms(monkeypatch, tmp_path, fake_get, 10)
+    assert hs.checked and len(sent) == 5
+
+
+def test_firms_requests_running_at_a_refusal_are_not_sent_again(tmp_path, monkeypatch):
+    import threading
+
+    sent, lock, first = [], threading.Lock(), threading.Event()
+
+    def fake_get(url, timeout, headers):
+        if "mapkey_status" in url:
+            return _Resp(200, "", {"current_transactions": 0, "transaction_limit": 5000})
+        with lock:
+            sent.append(url)
+        if url.rstrip("/").endswith("/2020-07-01") and not first.is_set():
+            first.set()
+            return _Resp(400, "Exceeding allowed transaction limit.")
+        threading.Event().wait(0.1)  # still running when the refusal comes
+        return _Resp(200, "latitude,longitude,acq_date\n")
+
+    hs = _firms(monkeypatch, tmp_path, fake_get, 40, workers=4)  # 8 chunks of 5 days
+    assert hs.checked and len(sent) == 9 and len(set(sent)) == 8  # only the refused chunk twice
