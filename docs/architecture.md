@@ -1,47 +1,65 @@
-# Архитектура UzSpace (бэкенд)
+# UzSpace architecture (backend)
 
-Исходное описание: «UzSpace: архитектура платформы (бэкенд)» (`docs/uzspace-backend-architecture.pdf`). Ниже то, что реализовано,
-и отличия от первоначального плана.
+Source description: "UzSpace: platform architecture (backend)" (`docs/uzspace-backend-architecture.pdf`). Below is what is
+implemented and where it differs from the original plan.
 
-## Принципы
+## Principles
 
-- **PostgreSQL единственный источник правды.** Redis только сообщает worker, что появилась задача; при перезапуске
-  Redis или worker данные не теряются (потерянные сообщения переотправляет планировщик).
-- **Go и Python не вызывают друг друга по HTTP.** Анализ длится минуты, поэтому общение через очередь и БД.
-- **Контракт первичен:** `api/openapi.yaml`.
+- **PostgreSQL is the single source of truth.** Redis only tells the worker that a job exists and caches immutable
+  responses. If Redis or the worker restarts nothing is lost: the scheduler pushes lost messages again.
+- **Go and Python never call each other over HTTP.** An analysis takes minutes, so they talk through the queue and the database.
+- **The contract comes first:** `api/openapi.yaml`.
 
-## Схема БД (`backend/migrations/`)
+## Database (`backend/migrations/`)
 
-`aoi`, `analysis_job`, `analysis_result`, `loss_polygon`, `monitor`, `alert` по плану, плюс:
-`ndvi_timeseries` (для графика NDVI; пока не заполняется), `analysis_result.warnings` (предупреждения пайплайна),
-уникальный индекс `alert(job_id)` (одно оповещение на задачу). Геометрия хранится в PostGIS (`GEOMETRY(Polygon, 4326)`),
-GeoJSON и площади считаются в SQL.
+| Table | Purpose |
+|---|---|
+| `aoi` | area polygons (`GEOMETRY(Polygon, 4326)`) |
+| `analysis_job` | job: periods, source, status (`queued/running/done/failed/cancelled`), `stage`, `progress`, `cancel_requested`, `model_version` |
+| `analysis_result`, `loss_polygon` | statistics, layer URLs, warnings; polygons with `cause`, `cause_confidence`, `cause_evidence`, `became` (always null), `confidence` |
+| `monitor`, `alert` | periodic monitoring and its alerts (one alert per job) |
+| `ndvi_timeseries`, `scene` | mean NDVI per observation date; per-date cloud share, preview and NDVI-map images |
+| `ndvi_task` | on-demand NDVI products: change zones between two dates, land-cover plots |
+| `district_result` | pre-computed Challenge 4 `result.json` (schema 1.1) |
 
-## Что делает Go API
+Geometry stays in PostGIS; GeoJSON and areas are produced in SQL. Deleting an area cascades to everything that belongs to it.
 
-- Валидация: полигон (`ST_IsValid`), площадь района, порядок и формат периодов, источник.
-- `POST /api/analyses`: кэш готового `done` по району, периодам, источнику и **версии модели**; иначе `queued` + Redis.
-- Планировщик (`internal/scheduler`, тик раз в минуту):
-  - **мониторинг:** для активных мониторов, у которых прошёл интервал и нет задачи в `queued/running`, создаёт задачу
-    «последние max(interval, 30) дней против тех же дней год назад» (`FOR UPDATE SKIP LOCKED`);
-  - **сторож:** `running` дольше `JOB_TIMEOUT` (40 минут) переводится в `failed` («timeout»);
-  - **потерянные сообщения:** `queued` старше 2 минут отправляется в Redis повторно (worker забирает задачу атомарно,
-    дубли безопасны);
-  - **оповещения:** для завершённой задачи монитора с `loss_area_ha` выше порога создаётся `alert`.
-- Миграции применяются при старте (`go:embed`, advisory lock). При пустой БД загружаются демо-районы (`SEED_DEMO`).
+## Go API (`backend/`)
+
+- Validation: polygon validity (`ST_IsValid`), area limit, period order and format, source.
+- `POST /analyses`: a finished analysis with the same area, periods, source and **model version** is returned at once (200);
+  otherwise the job is queued (202). Result bodies are cached in Redis (`result:<job>`, 1 h); district responses 10 min.
+- Scheduler (`internal/scheduler`, tick 1 min):
+  - **monitoring:** for active monitors whose interval has passed and that have no `queued/running` job it creates
+    a job "last max(interval, 30) days vs the same days one year earlier" (`FOR UPDATE SKIP LOCKED`);
+  - **watchdog:** `running` longer than `JOB_TIMEOUT` (40 min) becomes `failed` ("timeout"); NDVI tasks after 15 min;
+  - **lost messages:** jobs `queued` for over 2 minutes are pushed again (the worker claims atomically, duplicates are safe);
+  - **alerts:** a finished monitor job with loss above the monitor's threshold creates an alert.
+- Optional static bearer token (`API_TOKEN`), pagination with `X-Total-Count`, unified error format.
+- Migrations run at start (`go:embed`, advisory lock). An empty database receives the bundled demo (`SEED_DEMO`), and
+  `data/results/challenge4/*/result.json` is imported.
 
 ## Worker (`ml/worker.py`)
 
-`BRPOP jobs:analysis` → атомарный `UPDATE ... WHERE status='queued'` → пайплайн (`pipeline.run`) → запись `analysis_result`
-и `loss_polygon` в одной транзакции → `done`. Ожидаемые ошибки пайплайна (плохой район, нет авторизации, слишком облачно,
-сеть) дают `failed` с текстом; необработанные исключения тоже не останавливают worker.
+`BRPOP jobs:analysis` → message type:
 
-## Отличия от исходного плана
+- `analysis`: atomic `UPDATE ... WHERE status='queued'` → `pipeline.run` (progress is reported at every pipeline step by
+  wrapping `pipeline.run.step`; a cancellation request stops the job at the next step) → presumed causes (`ml/causes.py`) →
+  `analysis_result` and `loss_polygon` in one transaction → `done` → per-date scenes and NDVI series (`ml/scenes.py`, from the
+  cached downloads). Expected pipeline errors give `failed` with a message; unexpected exceptions never stop the worker.
+- `ndvi`: change zones between two dates or plots from the saved NDVI maps (`ml/ndvi_tasks.py`), result stored in `ndvi_task`.
 
-| План | Реализовано |
+A background thread touches a heartbeat file while Redis answers; it is the container healthcheck.
+
+## Differences from the original plan
+
+| Plan | Implemented |
 |---|---|
-| Лимит района «не слишком большой» | 100 км² (ограничение ML-пайплайна) |
-| `cause`: рубка / пожар / стройка, `became`: класс EuroSAT | `cause`: `fire` по NASA FIRMS, иначе `logging`; `became` пока `null` |
-| 11 шагов конвейера, модели порог и Random Forest | реализованы в `ml/pipeline` (см. `docs/validation.md`); шаги «причина» и «во что превратилось» не сделаны |
-| Фронтенд Next.js | вне репозитория, контракт в `api/openapi.yaml` |
-| Фейковый worker для разработки | `ml/fake_worker.py`, профиль compose `fake` |
+| Area limit "not too large" | 100 km² (limit of the ML pipeline) |
+| `cause`: logging / fire / construction | `fire`, `logging`, `degradation` with a confidence and evidence; no construction class |
+| `became`: EuroSAT class | not implemented, always `null` |
+| 11-step pipeline, threshold and Random Forest | implemented in `ml/pipeline` (see `docs/validation.md`) |
+| Next.js frontend | outside this repository, contract in `api/openapi.yaml` |
+| Redis cache of frequent responses | finished results and district responses |
+| `internal/jobs`, `internal/alerts` packages | job and alert logic lives in `internal/store` and `internal/scheduler` |
+| (not in plan) | NDVI territory products, Challenge 4 districts, cancellation, progress, static token, pagination |

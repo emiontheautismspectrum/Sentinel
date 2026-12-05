@@ -1,116 +1,158 @@
-# UzSpace: обнаружение вырубки леса по снимкам Sentinel-2
+# UzSpace: forest-loss detection and NDVI monitoring from Sentinel-2
 
-Хакатон UzSpace, трек Deforestation Detection. Платформа принимает район (полигон) и два периода,
-находит потерю леса между ними, считает площади в гектарах, определяет причину (пожар или вырубка),
-готовит слои для карты и умеет следить за районами по расписанию с оповещениями.
+UzSpace hackathon, Deforestation Detection track. The platform takes an area (polygon) and two periods, finds forest
+loss between them, measures it in hectares, gives a presumed cause per loss patch, prepares map layers, and can watch
+areas on a schedule with alerts. It also serves per-date NDVI products (time series, change zones, land-cover plots)
+and pre-computed Challenge 4 district results.
 
-В репозитории бэкенд (Go) и ML-часть (Python). Фронтенд делается отдельно по контракту
-[`api/openapi.yaml`](api/openapi.yaml).
+This repository holds the Go backend, the Python ML worker and the ML pipeline. The frontend is built separately
+against the contract [`api/openapi.yaml`](api/openapi.yaml).
 
-## Запуск одной командой
+## Run it with one command
 
-Нужен только Docker (Compose v2).
+Docker (Compose v2) is the only requirement.
 
 ```bash
-cp deploy/.env.example deploy/.env      # при желании впишите ключи (см. ниже)
+cp deploy/.env.example deploy/.env      # optional: add your keys (see below)
 docker compose -f deploy/docker-compose.yml up --build
 ```
 
-Проверка: `curl localhost/api/health` вернёт `{"postgres":"ok","redis":"ok"}`.
+Check: `curl localhost/api/health` returns `{"postgres":"ok","redis":"ok"}`. All five services (postgres, redis, api,
+worker, nginx) report `healthy`.
 
-При первом запуске в пустую базу автоматически загружаются **заранее посчитанные демо-районы**
-(Наманган и Заамин) вместе со слоями карты, поэтому демо не зависит от интернета и Copernicus:
+On the first start an empty database is filled with **pre-computed demo areas** (Namangan, Zaamin, Bostanlyk) together
+with their map layers, NDVI time series and scene images, so the demo works without internet or Copernicus access:
 
 ```bash
-curl localhost/api/aois                                  # районы
+curl localhost/api/aois                                   # areas
 curl -X POST localhost/api/analyses -H 'Content-Type: application/json' \
-  -d '{"aoi_id":"<id района>","period_before":"2023-06-01/2023-08-31","period_after":"2024-06-01/2024-08-31"}'
-# 200 и готовый результат; слои: http://localhost/layers/<job_id>/before_rgb.png
+  -d '{"aoi_id":"<area id>","period_before":"2023-06-01/2023-08-31","period_after":"2024-06-01/2024-08-31"}'
+# 200 with a finished result for the Namangan demo area; layers: http://localhost/layers/<job_id>/before_rgb.png
+curl localhost/api/dates                                  # observation dates, allowed pairs, a recommended pair
 ```
 
-Отключить загрузку демо: `SEED_DEMO=false`.
+Set `SEED_DEMO=false` to skip the demo data.
 
-## Ключи и настройки (`deploy/.env`)
+## Keys and settings (`deploy/.env`)
 
-| Переменная | Назначение |
+| Variable | Purpose |
 |---|---|
-| `OPENEO_AUTH_CLIENT_ID`, `OPENEO_AUTH_CLIENT_SECRET` | Copernicus Data Space (OIDC client credentials) для `source: copernicus`. Без них новые анализы по Copernicus завершатся ошибкой авторизации. Клиент: <https://shapps.dataspace.copernicus.eu/dashboard> |
-| `FIRMS_MAP_KEY` | NASA FIRMS, активные пожары для поля `cause`. Без ключа `cause` остаётся `null` и в результате появляется предупреждение. Ключ: <https://firms.modaps.eosdis.nasa.gov/api/map_key/> |
-| `ML_MODEL` | `threshold` (порог dNDVI, по умолчанию) или `rf` (Random Forest, нужен файл `ml/artifacts/rf_v1.joblib`, он большой и в git не хранится) |
-| `ML_LOCAL_OFFSET` | `auto`, `0` или `-1000`: сдвиг отражательной способности в своих GeoTIFF (`source: local`) |
-| `MAX_AREA_KM2` | максимальная площадь района, по умолчанию 100 (лимит ML-пайплайна) |
-| `JOB_TIMEOUT` | сколько задача может быть в `running`, прежде чем её переведут в `failed`; по умолчанию 40 минут |
-| `SEED_DEMO` | загружать демо-районы в пустую БД (по умолчанию `true`) |
+| `OPENEO_AUTH_CLIENT_ID`, `OPENEO_AUTH_CLIENT_SECRET` | Copernicus Data Space credentials (OIDC client credentials) for `source: copernicus`. Without them new Copernicus analyses fail with an authorization error. Create a client at <https://shapps.dataspace.copernicus.eu/dashboard> |
+| `FIRMS_MAP_KEY` | NASA FIRMS key, used for fire evidence in the presumed cause. Without it the cause is still computed from spectral evidence only and the result carries a warning. Key: <https://firms.modaps.eosdis.nasa.gov/api/map_key/> |
+| `ML_MODEL` | `rf` (Random Forest, default; `ml/artifacts/rf_v1.joblib` is in the repository, SHA-256 checked) or `threshold` (dNDVI baseline) |
+| `API_TOKEN` | Optional static bearer token. When set, every `/api` request except `/api/health` needs `Authorization: Bearer <token>`. Empty means an open API. `/layers/` stays public |
+| `ML_LOCAL_OFFSET` | `auto`, `0` or `-1000`: reflectance offset of your own GeoTIFFs (`source: local`) |
+| `MAX_AREA_KM2` | Largest accepted area, default 100 (limit of the ML pipeline) |
+| `JOB_TIMEOUT` | How long an analysis may stay `running` before it is marked `failed`; default 40 minutes |
+| `SEED_DEMO` | Load the bundled demo areas into an empty database (default `true`) |
 
-Секреты хранятся только в `deploy/.env` (в git не попадает); в репозитории лежит `deploy/.env.example`.
+Secrets live only in `deploy/.env`, which git ignores; `deploy/.env.example` is the template.
 
-## Архитектура
+## Architecture
 
 ```
-Frontend ─► Nginx ─┬─ /api/    ─► Go API ─┬─► PostgreSQL + PostGIS   (источник правды)
-                   └─ /layers/ ─► файлы   └─► Redis (очередь задач) ─► ML worker (Python) ─► PostgreSQL
+Frontend ─► Nginx ─┬─ /api/    ─► Go API ─┬─► PostgreSQL + PostGIS   (source of truth)
+                   └─ /layers/ ─► files   └─► Redis (job queue + response cache) ─► ML worker (Python) ─► PostgreSQL
 ```
 
-| Сервис | Роль |
+| Service | Role |
 |---|---|
-| Go API (`backend/`) | запросы, валидация, задачи, результаты, кэш, планировщик мониторинга, сторож зависших задач, оповещения, миграции при старте |
-| PostgreSQL + PostGIS | районы, задачи, результаты, полигоны, мониторы, оповещения |
-| Redis | только очередь `jobs:analysis` с сообщением `{"job_id","type":"analysis"}` |
-| ML worker (`ml/`) | берёт задачу из Redis, читает район и периоды из БД, запускает пайплайн, пишет результат в БД, слои в `/data/results/<job_id>/` |
-| Nginx | `/api/` в Go, `/layers/` отдаёт PNG-слои |
+| Go API (`backend/`) | requests, validation, jobs, results, Redis response cache, monitoring scheduler, stuck-job watchdog, alerts, migrations at start |
+| PostgreSQL + PostGIS | areas, jobs, results, polygons, monitors, alerts, scenes, NDVI tasks, district results |
+| Redis | the queue `jobs:analysis` (messages `{"job_id","type":"analysis"|"ndvi"}`) and a cache of immutable responses |
+| ML worker (`ml/`) | takes a job from Redis, reads the area and periods from PostgreSQL, runs the pipeline, writes results to PostgreSQL and layers to `/data/results/` |
+| Nginx | `/api/` to the Go API, `/layers/` serves PNG layers |
 
-Жизненный цикл задачи: `POST /api/analyses` → INSERT в `analysis_job` (`queued`) → `LPUSH` в Redis →
-worker атомарно переводит `queued → running` → анализ → запись результата → `done` или `failed` с текстом ошибки.
-Если такой же анализ (район, периоды, источник и модель) уже посчитан, API сразу возвращает его.
+Life of an analysis: `POST /api/analyses` inserts a row in `analysis_job` (`queued`) and pushes the id to Redis; the
+worker atomically moves it `queued → running`, reports progress (`stage`, `progress`), saves the result and sets `done`
+(or `failed` with a message, or `cancelled`). A finished identical analysis (area, periods, source and model version)
+is returned at once. Details: [`docs/architecture.md`](docs/architecture.md).
 
-Подробнее: [`docs/architecture.md`](docs/architecture.md). Контракт API: [`api/openapi.yaml`](api/openapi.yaml).
+## API
 
-## ML-пайплайн
+The full contract is [`api/openapi.yaml`](api/openapi.yaml) (OpenAPI 3, validated).
 
-Работа коллеги по ML, подробности в [`ml/README.md`](ml/README.md) и [`docs/validation.md`](docs/validation.md).
-Sentinel-2 L2A (10 м) → маска облаков по SCL → медианный композит периода → индексы NDVI, NBR, NDMI →
-маска леса ESA WorldCover 2021 → детекция потери (порог dNDVI или Random Forest) → полигоны с площадью в гектарах →
-PNG-слои для карты. Метрики сравнения с Hansen Global Forest Change и обучение описаны в `docs/validation.md`.
+| Area | Endpoints |
+|---|---|
+| Areas | `POST/GET /aois`, `GET/PATCH/DELETE /aois/{id}`, `GET /aois/{id}/analyses/latest`, `GET /aois/{id}/timeseries` |
+| Analyses | `POST/GET /analyses`, `GET /analyses/{id}`, `GET /analyses/{id}/result`, `POST /analyses/{id}/cancel` |
+| Monitoring | `POST/GET /monitors`, `GET/PATCH/DELETE /monitors/{id}`, `GET /alerts`, `PATCH /alerts/{id}`, `POST /alerts/read-all` |
+| NDVI territory | `GET /territory`, `GET /dates`, `GET /aois/{id}/ndvi-analysis?from=&to=`, `GET /plots`, `GET /ndvi-tasks/{id}` |
+| Challenge 4 | `GET /districts`, `GET /districts/{name}/result` (schema 1.1) |
+| Health | `GET /health` |
 
-Причина потери (`cause`) определяется в worker (`ml/firms.py`): если рядом с полигоном есть детекция пожара
-NASA FIRMS (VIIRS) за период между снимками, то `fire`, иначе `logging`. Если FIRMS недоступен, `cause = null`.
+Lists accept `limit` and `offset` and return the total in `X-Total-Count`. Errors share one format:
+`{"error":{"code","message"}}`.
 
-## Ограничения (честно)
+## Challenge 4 districts
 
-- Реальный анализ по Copernicus занимает 10–25 минут; для демо используются заранее посчитанные районы.
-- Район не больше 100 км² и bbox не больше 200 км² (ограничение пайплайна).
-- `became` (во что превратилась территория) пока всегда `null`; `GET /api/aois/{id}/timeseries` пока пустой.
-- `confidence` это ранжирующая оценка внутри одного запуска, а не вероятность; у модели `threshold` она `null`.
-- Причина `logging` означает «не пожар»: отдельной модели рубки/стройки нет.
-- Свежие снимки (последние недели) могут не пройти проверку масштаба отражательной способности, тогда задача
-  завершается `failed` с понятным текстом.
-- Файл модели `rf_v1.joblib` (~41 МБ) не хранится в git.
+Whole-district annual loss 2018-2025 (Zaamin, Bostanlyk) takes hours of Copernicus processing, so it is computed
+offline with `python -m pipeline.challenge` (see [`ml/README.md`](ml/README.md)) and **served read-only**. At API start
+every `data/results/challenge4/<name>/result.json` (schema 1.1) is validated and loaded; results bundled under
+`backend/seed/districts/<name>/` are copied into the volume first. Map layers and downloads are served by Nginx under
+`/layers/challenge4/<name>/`. The API never starts a district computation.
 
-## Тесты
+## ML pipeline
+
+The ML part is described in [`ml/README.md`](ml/README.md) and [`docs/validation.md`](docs/validation.md) (accuracy against
+Hansen Global Forest Change, training and limits). In short: Sentinel-2 L2A (10 m) → SCL cloud mask → median composite
+per period → NDVI/NBR/NDMI → ESA WorldCover forest mask → loss detection (dNDVI threshold or Random Forest) → polygons
+with area in hectares → PNG layers.
+
+**Presumed cause** (`ml/causes.py`, rules in `ml/pipeline/cause.py`): per loss polygon, `fire` if the burn signal
+(dNBR ≥ 0.27) or a NASA FIRMS hotspot within 1 km is present; `logging` if the NDVI drop is strong and the shape is compact
+or an OpenStreetMap road is within 200 m; otherwise `degradation`. Each cause comes with a confidence (`high|medium|low`)
+and the evidence string. FIRMS or OSM being unreachable never fails the job: the cause is computed with what is
+available, confidence drops and a warning is added.
+
+**NDVI products** are computed from per-date NDVI maps the worker saves after every analysis (`ml/scenes.py`): a time
+series, previews, and on request change zones between two dates and land-cover plots (`ml/ndvi_tasks.py`).
+
+## Honest limits
+
+- A real Copernicus analysis takes 10-25 minutes; the demo uses pre-computed areas. Challenge 4 districts are
+  pre-computed, not computed by the API.
+- Area at most 100 km² and bounding box at most 200 km² (pipeline limits); centre must be at 30-50 N, 50-90 E.
+- `became` (what the land turned into, EuroSAT class in the original architecture) is **not implemented** and is always
+  `null`. A land-cover classifier needs a training set (EuroSAT, about 2 GB) that was not used here.
+- The cause is a **presumption** from spectral and contextual evidence (no field data). `logging` and `degradation`
+  are not validated against ground truth. `confidence` of a polygon is a ranking score inside one run, not a probability
+  (`null` for the threshold model).
+- NDVI change zones and plots use the saved NDVI maps (at most 640 px on the longest side), so their areas are accurate
+  to about one map pixel. A **plot** is a connected ESA WorldCover patch, not a cadastral parcel, and `kind` is the
+  land-cover class, not a crop species. Priority ranks plots whose NDVI falls; it says where to look, not what is wrong.
+- Zones between June and July partly reflect seasonal change, not damage: compare dates of the same season (the
+  recommended pair does).
+- Very fresh imagery (last weeks) can fail the reflectance-scale check; the job then ends `failed` with a clear message.
+- The API token is one static secret, not per-user authentication.
+
+## Tests
 
 ```bash
-cd backend && go vet ./... && go test ./...                 # Go
+cd backend && go vet ./... && go test ./...        # Go unit tests
+./scripts/test-integration.sh                       # Go integration tests on real PostGIS + Redis (docker)
 docker compose -f deploy/docker-compose.yml build worker
-docker run --rm -v "$PWD/ml:/app/ml" -w /app/ml -e PYTHONPATH=/app/ml \
-  deploy-worker python -m pytest -q tests                   # ML (без сети)
+docker compose -f deploy/docker-compose.yml run --rm --no-deps -v "$PWD/ml:/app/ml" -v "$PWD/docs:/app/docs:ro" \
+  --entrypoint sh worker -c "pip install -q pytest && python -m pytest -q tests"       # ML tests, no network
 ```
 
-## Если контейнеры не выходят в интернет
+## If containers have no internet
 
-Некоторые сети (например, раздача с телефона) блокируют NAT-трафик контейнеров. Тогда worker можно запустить в сети
-хоста через локальный `deploy/docker-compose.override.yml` (в git не хранится): `network_mode: host` для `worker`
-и публикация портов Postgres и Redis на `127.0.0.1`.
+Some networks (for example a phone hotspot) block container NAT traffic. Run the worker on the host network with a
+local, untracked `deploy/docker-compose.override.yml` (`network_mode: host` for `worker`, Postgres and Redis published on
+`127.0.0.1`).
 
-## Использование ИИ
+## Use of AI
 
-Правила хакатона разрешают ИИ-инструменты; существенные сгенерированные части отмечены здесь.
+The hackathon rules allow AI tools; the significant AI-generated parts are listed here.
 
-- **Claude Code (Anthropic)** сгенерировал по архитектурному документу и проверил запусками: Go API (`backend/`),
-  миграции, `docker-compose`, конфигурацию Nginx, `api/openapi.yaml`, обвязку ML worker (`ml/worker.py`, очередь и запись в БД),
-  модуль определения причины по пожарам (`ml/firms.py`) и тесты к ним, этот README.
-- **ML-пайплайн** (`ml/pipeline`, `ml/training`, `ml/tools`, модель `rf_v1`) написан отдельно коллегой. Укажите здесь,
-  использовались ли ИИ-инструменты при его разработке.
+- **Claude Code (Anthropic)** generated, from the architecture document, and verified by running: the Go API (`backend/`),
+  migrations, `docker-compose`, Nginx config, `api/openapi.yaml`, the ML worker glue (`ml/worker.py`: queue, database, progress,
+  cancellation), the cause adapter (`ml/causes.py`), the scene/NDVI modules (`ml/scenes.py`, `ml/ndvi_tasks.py`), their
+  tests, and this README.
+- **The ML pipeline** (`ml/pipeline`, `ml/training`, `ml/tools`, model `rf_v1`) was written separately by a teammate. _State here
+  whether AI tools were used in it._
 
-## Команда
+## Team
 
-Бэкенд и инфраструктура: _заполните_. ML: _заполните_. Фронтенд: _заполните_.
+Backend and infrastructure: _fill in_. ML: _fill in_. Frontend: _fill in_.
