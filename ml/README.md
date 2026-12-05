@@ -284,11 +284,29 @@ per-region shards: each archive stores all `A` images, then all `B` images, then
 all labels, sorted by tile id, and tile ids are ordered by region.
 `python -m training.fetch --split <s>` therefore reads only windows of 30 MB from
 the middle of an archive with HTTP range requests (`training/zstd_seek.py`): it
-finds the zstd block chain in the window, decodes it twice (different start block,
-different stand-in for the unseen history) and keeps only tar members whose bytes
-agree in both decodings, so nothing that depends on data before the window is
-accepted. No archive is read from the start or held in memory, and every network
+finds the zstd block chain in the window and decodes it three times: from the first
+decodable block with a zero stand-in for the unseen history, from a block at least
+four blocks later with a random stand-in, and from that block again with another
+random stand-in and other initial repeat offsets (a zstd-format dictionary). Only
+tar members whose bytes agree in all three are kept, so nothing that depends on
+data before the window (earlier output or the repeat-offset state) is accepted.
+Measured on 695 windows of the val archive whose true content was known: 0 wrong
+bytes trusted (the first version, with two decodings, trusted 54; see the review
+note below). No archive is read from the start or held in memory, and every network
 byte counts against `config.UKR_MAX_DOWNLOAD_GB` (`data/ukraine/download_log.json`).
+`python -m training.fetch --reverify <split> --written-after 2026-12-05` re-reads the
+archive files of a fetched split with the current decoder, compares them byte for
+byte with the files on disk and compares every used label with the archive's own
+label (`data/ukraine/reverify_<split>.json`).
+
+Review note: the subset was first fetched with the two-decoding check. After the
+review found the hole, every archive file of the subset that came from a window
+(266 train, 26 val, 50 test images; the other 34 train and 74 val images were read
+from the archive start in an earlier run and are exact) was re-read with the
+three-decoding check: all byte-identical, so nothing downstream had to be redone.
+All 250 used labels equal the archive's own labels. Labels are read in one window
+that ends at the archive end and grows back until it starts among the images: a
+window that starts inside the label part decodes to nothing trusted.
 Selection (fixed seed, `config.UKR_*`): tile ids are cut into equal-width bins
 (train 10, val 4, test 5) that stand in for regions, every bin gets the same quota
 (train 150, val 50, test 50 tiles in total), windows are anchored at random tiles
@@ -313,7 +331,7 @@ the bytes downloaded and stored, and every file's SHA-256.
 | val | 50 of 1,227 usable | 0: 12, 1: 13, 2: 12, 3: 13 | 7393..8697 in 4 bins | 3 | 0.24 GB | 0.42 GB |
 | test | 50 of 772 usable | 0: 17, 1: 17, 2: 16 | 0..1735 in 5 bins | 9 | 0.24 GB | 0.41 GB |
 
-Downloaded by `training.fetch` in all runs: 1.71 GB of the 10 GB cap (table written by `python -m training.fetch --readme`).
+Downloaded by `training.fetch` in all runs: 4.54 GB of the 10 GB cap (table written by `python -m training.fetch --readme`).
 <!-- SUBSET:END -->
 
 ### Features and model
