@@ -1,0 +1,52 @@
+{
+ "type": "Feature",
+ "properties": {
+  "name": "ca_kazakhstan_1",
+  "country": "Kazakhstan",
+  "center_lat": 49.1294,
+  "center_lon": 84.88174,
+  "hansen_version": "GFC-2025-v1.13",
+  "loss_years_searched": [
+   2022,
+   2024
+  ],
+  "treecover2000_min": 30,
+  "loss_ha_by_year": {
+   "2022": 18.0,
+   "2023": 713.42,
+   "2024": 0.0
+  },
+  "dominant_loss_year": 2023,
+  "period_before": "2022-06-01/2022-08-31",
+  "period_after": "2024-06-01/2024-08-31",
+  "role": "evaluation only (Level 2, Central Asia)",
+  "description": "Kazakhstan; 4 x 4 km box with the most Hansen loss 2022-2024 inside treecover2000 >= 30% found by ml/tools/find_aois.py on 2026-12-04; dominant loss year 2023."
+ },
+ "geometry": {
+  "type": "Polygon",
+  "coordinates": [
+   [
+    [
+     84.85427977946577,
+     49.111429037732826
+    ],
+    [
+     84.9091927243397,
+     49.111429037732826
+    ],
+    [
+     84.9091927243397,
+     49.147361484732464
+    ],
+    [
+     84.85427977946577,
+     49.147361484732464
+    ],
+    [
+     84.85427977946577,
+     49.111429037732826
+    ]
+   ]
+  ]
+ }
+}

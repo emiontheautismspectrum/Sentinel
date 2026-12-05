@@ -1,0 +1,17 @@
+.env
+.idea/
+data/*
+!data/.gitkeep
+vibe-wise-universal/
+.vibe-wise/
+__pycache__/
+*.pyc
+.venv/
+ml/artifacts/*.pkl
+ml/artifacts/*.joblib
+*.test
+
+# ML
+ml/.env
+Sentinel-main.zip
+deploy/docker-compose.override.yml

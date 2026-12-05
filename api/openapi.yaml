@@ -1,0 +1,304 @@
+openapi: 3.0.3
+info:
+  title: UzSpace API
+  version: 1.0.0
+  description: >
+    Forest-loss detection platform (Sentinel-2). The Go API stores areas of interest, queues analyses
+    for the ML worker through Redis and serves results from PostgreSQL/PostGIS.
+    Behind Nginx every path is under `/api`; map layers are served as static files under `/layers/`.
+servers:
+  - url: /api
+
+paths:
+  /health:
+    get:
+      summary: Liveness of PostgreSQL and Redis
+      operationId: getHealth
+      responses:
+        "200": { description: Both reachable, content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } } }
+        "503": { description: At least one is down, content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } } }
+
+  /aois:
+    get:
+      summary: List areas of interest
+      operationId: listAois
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Aoi" } } } } }
+    post:
+      summary: Save an area of interest
+      operationId: createAoi
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateAoi" } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/IdResponse" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /aois/{id}/timeseries:
+    get:
+      summary: NDVI of the area by date
+      description: Empty until the ML pipeline writes `ndvi_timeseries` (not produced yet).
+      operationId: getAoiTimeseries
+      parameters: [{ $ref: "#/components/parameters/UuidId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/NdviPoint" } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /analyses:
+    post:
+      summary: Start an analysis (or return a finished identical one)
+      description: >
+        Same area, periods, source and model as a finished analysis returns it immediately (200).
+        Otherwise a job is queued (202). A real Copernicus analysis takes about 10-25 minutes.
+      operationId: createAnalysis
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateAnalysis" } } }
+      responses:
+        "200": { description: Cached finished result, content: { application/json: { schema: { $ref: "#/components/schemas/AnalysisResult" } } } }
+        "202": { description: Queued, content: { application/json: { schema: { $ref: "#/components/schemas/JobResponse" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /analyses/{id}:
+    get:
+      summary: Status of an analysis
+      operationId: getAnalysis
+      parameters: [{ $ref: "#/components/parameters/UuidId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/JobStatus" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /analyses/{id}/result:
+    get:
+      summary: Result of a finished analysis
+      operationId: getAnalysisResult
+      parameters: [{ $ref: "#/components/parameters/UuidId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AnalysisResult" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: Not finished yet (`not_ready`), content: { application/json: { schema: { $ref: "#/components/schemas/ErrorBody" } } } }
+
+  /monitors:
+    get:
+      summary: Monitors with their latest analysis
+      operationId: listMonitors
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Monitor" } } } } }
+    post:
+      summary: Enable periodic monitoring of an area
+      description: >
+        The scheduler analyses the last max(interval_days, 30) days against the same days one year
+        earlier every `interval_days`. An alert is created when the loss exceeds the threshold.
+      operationId: createMonitor
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateMonitor" } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/IdResponse" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /alerts:
+    get:
+      summary: Alerts about new loss above a monitor's threshold
+      operationId: listAlerts
+      parameters:
+        - { name: is_read, in: query, required: false, schema: { type: boolean } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Alert" } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /alerts/{id}:
+    patch:
+      summary: Mark an alert as read
+      operationId: markAlertRead
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      responses:
+        "204": { description: Marked }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+components:
+  parameters:
+    UuidId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Error:
+      description: >
+        Error in the unified format. Codes: invalid_json, invalid_name, invalid_polygon, area_too_large,
+        invalid_aoi_id, invalid_period, invalid_source, aoi_not_found, invalid_id, job_not_found,
+        invalid_interval, invalid_threshold, invalid_filter, alert_not_found, internal.
+      content: { application/json: { schema: { $ref: "#/components/schemas/ErrorBody" } } }
+
+  schemas:
+    ErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties: { code: { type: string }, message: { type: string } }
+
+    Health:
+      type: object
+      properties:
+        postgres: { type: string, enum: [ok, down] }
+        redis: { type: string, enum: [ok, down] }
+
+    IdResponse:
+      type: object
+      required: [id]
+      properties: { id: { type: string, format: uuid } }
+
+    JobResponse:
+      type: object
+      required: [job_id]
+      properties: { job_id: { type: string, format: uuid } }
+
+    GeoJsonPolygon:
+      type: object
+      description: GeoJSON Polygon in EPSG:4326 (lon, lat). The ML pipeline accepts at most 100 km2.
+      required: [type, coordinates]
+      properties:
+        type: { type: string, enum: [Polygon] }
+        coordinates: { type: array, items: { type: array, items: { type: array, items: { type: number }, minItems: 2 } } }
+
+    CreateAoi:
+      type: object
+      required: [name, geometry]
+      properties:
+        name: { type: string }
+        geometry: { $ref: "#/components/schemas/GeoJsonPolygon" }
+
+    Aoi:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        geometry: { $ref: "#/components/schemas/GeoJsonPolygon" }
+        created_at: { type: string, format: date-time }
+
+    NdviPoint:
+      type: object
+      properties:
+        date: { type: string, format: date }
+        ndvi: { type: number }
+
+    Period:
+      type: string
+      description: Inclusive date range `YYYY-MM-DD/YYYY-MM-DD`.
+      example: "2024-06-01/2024-08-31"
+
+    CreateAnalysis:
+      type: object
+      required: [aoi_id, period_before, period_after]
+      properties:
+        aoi_id: { type: string, format: uuid }
+        period_before: { $ref: "#/components/schemas/Period" }
+        period_after: { $ref: "#/components/schemas/Period" }
+        source: { type: string, enum: [copernicus, local], default: copernicus }
+
+    JobStatus:
+      type: object
+      required: [status, created_at]
+      properties:
+        status: { type: string, enum: [queued, running, done, failed] }
+        error: { type: string, description: Present when status is failed }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+
+    LossFeature:
+      type: object
+      properties:
+        type: { type: string, enum: [Feature] }
+        geometry: { type: object }
+        properties:
+          type: object
+          properties:
+            area_ha: { type: number }
+            cause: { type: string, enum: [fire, logging], nullable: true, description: "fire = NASA FIRMS detection near the patch; null if FIRMS was unavailable" }
+            became: { type: string, nullable: true, description: "Land-cover class after the loss (not produced yet, always null)" }
+            confidence: { type: number, nullable: true, description: "Ranking score within one run, not a calibrated probability; null for the threshold model" }
+
+    AnalysisResult:
+      type: object
+      properties:
+        job_id: { type: string, format: uuid }
+        aoi_id: { type: string, format: uuid }
+        period_before: { $ref: "#/components/schemas/Period" }
+        period_after: { $ref: "#/components/schemas/Period" }
+        stats:
+          type: object
+          properties:
+            forest_area_ha: { type: number }
+            loss_area_ha: { type: number }
+            loss_percent: { type: number }
+        polygons:
+          type: object
+          properties:
+            type: { type: string, enum: [FeatureCollection] }
+            features: { type: array, items: { $ref: "#/components/schemas/LossFeature" } }
+        layers:
+          type: object
+          properties:
+            before_rgb: { type: string, example: /layers/8f3c.../before_rgb.png }
+            after_rgb: { type: string }
+            loss_mask: { type: string }
+            bounds:
+              type: array
+              description: "[[south, west], [north, east]] of the PNG layers, for placing them on the map"
+              items: { type: array, items: { type: number }, minItems: 2, maxItems: 2 }
+              minItems: 2
+              maxItems: 2
+        model:
+          type: object
+          properties: { version: { type: string, example: rf_v1 } }
+        warnings:
+          type: array
+          description: Present only when non-empty (e.g. different seasons, FIRMS unavailable).
+          items: { type: string }
+
+    CreateMonitor:
+      type: object
+      required: [aoi_id, interval_days, alert_threshold_ha]
+      properties:
+        aoi_id: { type: string, format: uuid }
+        interval_days: { type: integer, minimum: 1, maximum: 365 }
+        alert_threshold_ha: { type: number, minimum: 0 }
+
+    Monitor:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        aoi_id: { type: string, format: uuid }
+        interval_days: { type: integer }
+        alert_threshold_ha: { type: number }
+        active: { type: boolean }
+        last_run_at: { type: string, format: date-time, nullable: true }
+        last_job:
+          nullable: true
+          type: object
+          properties:
+            job_id: { type: string, format: uuid }
+            status: { type: string, enum: [queued, running, done, failed] }
+            loss_area_ha: { type: number, nullable: true }
+            finished_at: { type: string, format: date-time, nullable: true }
+
+    Alert:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        monitor_id: { type: string, format: uuid }
+        job_id: { type: string, format: uuid }
+        loss_area_ha: { type: number }
+        is_read: { type: boolean }
+        created_at: { type: string, format: date-time }

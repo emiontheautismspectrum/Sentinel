@@ -1,0 +1,85 @@
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-uzspace}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-uzspace}
+      POSTGRES_DB: ${POSTGRES_DB:-uzspace}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-uzspace} -d ${POSTGRES_DB:-uzspace}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: ../backend
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-uzspace}:${POSTGRES_PASSWORD:-uzspace}@postgres:5432/${POSTGRES_DB:-uzspace}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      MAX_AREA_KM2: ${MAX_AREA_KM2:-100}
+      JOB_TIMEOUT: ${JOB_TIMEOUT:-40m}
+      ML_MODEL: ${ML_MODEL:-threshold}
+      RESULTS_DIR: /data/results
+    volumes:
+      - ../data:/data
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    build: ../ml
+    environment: &worker-env
+      DATABASE_URL: postgres://${POSTGRES_USER:-uzspace}:${POSTGRES_PASSWORD:-uzspace}@postgres:5432/${POSTGRES_DB:-uzspace}
+      REDIS_ADDR: redis:6379
+      SENTINEL_DATA_DIR: /data
+      ML_MODEL: ${ML_MODEL:-threshold}
+      ML_LOCAL_OFFSET: ${ML_LOCAL_OFFSET:-auto}
+      OPENEO_AUTH_CLIENT_ID: ${OPENEO_AUTH_CLIENT_ID:-}
+      OPENEO_AUTH_CLIENT_SECRET: ${OPENEO_AUTH_CLIENT_SECRET:-}
+      FIRMS_MAP_KEY: ${FIRMS_MAP_KEY:-}
+    volumes:
+      - ../data:/data
+      - ../ml/artifacts:/app/ml/artifacts:ro
+    depends_on: &worker-deps
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      api: { condition: service_healthy }
+
+  # Stub worker for frontend/API development without Copernicus access:
+  #   docker compose --profile fake up --build   (stop the real `worker` first)
+  worker-fake:
+    profiles: ["fake"]
+    build: ../ml
+    command: ["python", "fake_worker.py"]
+    environment: *worker-env
+    volumes:
+      - ../data:/data
+    depends_on: *worker-deps
+
+  nginx:
+    image: nginx:1.27
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ../data/results:/data/results:ro
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  pgdata:

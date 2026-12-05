@@ -1,0 +1,50 @@
+// Package queue wraps the Redis client used for the job queue and cache.
+package queue
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/redis/go-redis/v9"
+)
+
+const AnalysisList = "jobs:analysis"
+
+type Queue struct {
+	rdb *redis.Client
+}
+
+func New(addr string) *Queue {
+	return &Queue{rdb: redis.NewClient(&redis.Options{Addr: addr})}
+}
+
+func (q *Queue) Close() error { return q.rdb.Close() }
+
+func (q *Queue) Ping(ctx context.Context) error { return q.rdb.Ping(ctx).Err() }
+
+// Message is the only payload Redis carries; the worker reads everything else from PostgreSQL.
+type Message struct {
+	JobID string `json:"job_id"`
+	Type  string `json:"type"`
+}
+
+func (q *Queue) PushAnalysis(ctx context.Context, jobID string) error {
+	b, err := json.Marshal(Message{JobID: jobID, Type: "analysis"})
+	if err != nil {
+		return err
+	}
+	if err := q.rdb.LPush(ctx, AnalysisList, b).Err(); err != nil {
+		return fmt.Errorf("lpush: %w", err)
+	}
+	return nil
+}
+
+// Cache helpers for hot responses.
+func (q *Queue) CacheGet(ctx context.Context, key string) ([]byte, bool) {
+	b, err := q.rdb.Get(ctx, key).Bytes()
+	if err != nil {
+		return nil, false
+	}
+	return b, true
+}
