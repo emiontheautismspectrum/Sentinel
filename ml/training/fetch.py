@@ -577,26 +577,28 @@ def reverify_split(split: str, root: Path = config.UKR_DIR, until: float | None 
                     _write(root / "_reverified" / n, data)
                     log.warning("%s differs from the archive", n)
 
-    def scan_tail(todo: dict, nbytes: int = 8 << 20, overlap: int = 3 << 20) -> None:
-        """Labels are the last members and small (the test archive holds all 3,168 in its
-        last 2.6 MB): read windows backwards from the end until every label is found."""
+    def scan_tail(todo: dict) -> None:
+        """Labels are the last members of an archive, small and alike, so they are coded
+        with references far back: a window that starts inside the label part cannot be
+        decoded without history (none of its members is trusted). The window therefore
+        always ends at the archive end and doubles until it starts among the images."""
         nonlocal stop
-        end = arc.size
+        n = 8 << 20
         while any(v is None for v in todo.values()) and not stop:
             if until is not None and time.time() > until:
                 stop = "deadline"
                 return
-            start = max(0, end - nbytes)
-            budget.check(end - start)
+            start = max(0, arc.size - n)
+            budget.check(arc.size - start)
             before = arc.bytes_downloaded
             try:
-                members = read_members(arc, start, end - start)
+                members = read_members(arc, start, arc.size - start)
             finally:
                 budget.add(arc.bytes_downloaded - before, split)
             compare(todo, members)
-            if start == 0 or (members and not any("/label/" in n for n, _, _ in members)):
-                return  # reached the image part: labels not found further back
-            end = start + overlap  # members cut at the window start are read whole next time
+            if start == 0 or n >= config.UKR_LABEL_TAIL_MAX_MB << 20 or (members and "/label/" not in members[0][0]):
+                return  # the window starts among the images: a bigger one finds no further label
+            n *= 2
 
     try:
         if not labels_only:
@@ -625,7 +627,7 @@ def reverify_split(split: str, root: Path = config.UKR_DIR, until: float | None 
         out.update({k: v for k, v in prev.items() if k.startswith("images_")})
     prev_path.write_text(json.dumps(out, indent=1), encoding="utf-8")
     log.info("%s reverify: images %d/%d equal (%d skipped), labels %d/%d equal%s", split, out["images_equal"],
-             out["images_checked"], len(skipped), out["labels_equal"], out["labels_checked"],
+             out["images_checked"], out["images_skipped_read_from_archive_start"], out["labels_equal"], out["labels_checked"],
              f"; stopped: {stop}" if stop else "")
     return out
 

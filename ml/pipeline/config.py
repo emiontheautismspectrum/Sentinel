@@ -198,6 +198,10 @@ UKR_MAX_WINDOWS_PER_BIN = 5
 UKR_ID_BINS = {"train": 10, "val": 4, "test": 5}
 # Val tiles whose 2017-2020 "B" image is read to prove B(2017-2020) == A(2020-2024).
 UKR_VERIFY_B_TILES = 5
+# --reverify reads the labels (the last, small, very similar members) in one window that
+# ends at the archive end and doubles from 8 MB up to this size: a window that starts
+# inside the label part cannot be decoded without history.
+UKR_LABEL_TAIL_MAX_MB = 64
 UKR_HTTP_RETRIES = 30
 # Per-file check against metadata.csv: mean of channel 7 (NDVI) and 8 (NBR) of an
 # image must equal the NDVI_/NBR_start (A) or _end (B) columns within this.
