@@ -327,6 +327,9 @@ FIRMS_AREA_URL = "https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/{sourc
 FIRMS_SOURCES = ("MODIS_SP", "VIIRS_SNPP_SP", "VIIRS_NOAA20_SP")
 FIRMS_MAX_DAYS = 10  # the area API returns at most 10 days per request
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+OVERPASS_URLS = (OVERPASS_URL, "https://overpass.kumi.systems/api/interpreter")  # main instance, then a mirror
+OVERPASS_ATTEMPTS = 3
+OVERPASS_RETRY_S = 20.0
 OVERPASS_TIMEOUT_S = 300
 
 GDAL_REMOTE_ENV = {

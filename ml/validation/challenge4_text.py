@@ -81,6 +81,16 @@ def _patch_section(load) -> str:
                       "selection between two pre-set values was made on the control at the owner's request, so "
                       "the control is no longer untouched for the minimum patch size of the Challenge 4 product. "
                       "`uz_demo_bostanliq` only reports the effect; it decided nothing."]
+    hs = []
+    for aoi in (config.C4_CONTROL_AOI, "uz_demo_bostanliq"):
+        for mp in config.C4_MIN_PATCH_CHOICES:
+            acc = load(R / f"patch_{mp}_{aoi}" / "accuracy_hansen.json")
+            if acc:
+                hs.append(f"`{aoi}` at {mp} ha: Hansen {sum(x['hansen_loss_ha'] for x in acc['pairs']):.2f} ha, ours "
+                          f"{sum(x['pipeline_loss_ha'] for x in acc['pairs']):.2f} ha")
+    if hs:
+        lines += ["", "Loss in the decidable forest of each pair, summed over the 8 pairs (Hansen GFC as reference): "
+                  + "; ".join(hs) + "."]
     return "\n".join(lines)
 
 
@@ -150,7 +160,7 @@ def _district_section(load, d: str) -> str:
                          p["domain_ha"], p["pipeline_loss_ha"], p["hansen_loss_ha"], _f(s["precision"]),
                          _f(s["recall"]), _f(s["f1"]), _f(tl["precision"]), _f(tl["recall"]), _f(tl["f1"])])
         lines += ["", f"Agreement with Hansen GFC {acc['hansen_version']} (reference, not ground truth):", "",
-                  _table(["Pair", "Hansen years", "Mask", "Domain, ha", "Loss ours, ha", "Loss Hansen, ha",
+                  _table(["Pair", "Hansen years", "Mask", "Domain, ha", "Loss in pair mask, ha", "Loss Hansen, ha",
                           "Strict P", "Strict R", "Strict F1", "30 m P", "30 m R", "30 m F1"], rows)]
     return "\n".join(lines)
 

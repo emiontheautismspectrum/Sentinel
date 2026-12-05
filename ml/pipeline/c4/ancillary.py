@@ -14,6 +14,7 @@ import csv
 import hashlib
 import io
 import json
+import time
 import logging
 import os
 from dataclasses import dataclass
@@ -104,10 +105,26 @@ def count_hotspots(poly_utm, hs: Hotspots, start: date, end: date, radius_m: flo
 def _overpass(query: str, cache: Path) -> dict:
     if cache.exists():
         return json.loads(cache.read_text(encoding="utf-8"))
-    r = requests.post(config.OVERPASS_URL, data={"data": query}, timeout=config.OVERPASS_TIMEOUT_S + 60,
-                      headers={"User-Agent": USER_AGENT})
-    r.raise_for_status()
-    data = r.json()
+    last: Exception | None = None
+    data = None
+    for url in config.OVERPASS_URLS:  # public instances; busy ones answer 429 or 504
+        for attempt in range(config.OVERPASS_ATTEMPTS):
+            try:
+                r = requests.post(url, data={"data": query}, timeout=config.OVERPASS_TIMEOUT_S + 60,
+                                  headers={"User-Agent": USER_AGENT})
+                if r.status_code in (429, 502, 503, 504):
+                    raise requests.HTTPError(f"HTTP {r.status_code}", response=r)
+                r.raise_for_status()
+                data = r.json()
+                break
+            except (requests.RequestException, ValueError) as exc:
+                last = exc
+                log.info("Overpass %s attempt %d: %s", url.split("/")[2], attempt + 1, exc.__class__.__name__)
+                time.sleep(config.OVERPASS_RETRY_S * (attempt + 1))
+        if data is not None:
+            break
+    if data is None:
+        raise last if last else ValueError("Overpass: no answer")
     if "elements" not in data:
         raise ValueError("Overpass answer without elements")
     if data.get("remark") and "error" in data["remark"].lower():
@@ -185,7 +202,7 @@ def osm_protected_areas(bbox_wgs84, epsg: int, cache_dir: Path = config.C4_CACHE
     units = []
     for el in data["elements"]:
         tags = el.get("tags") or {}
-        name = tags.get("name:en") or tags.get("name") or f"{el['type']} {el['id']}"
+        name = tags.get("name:en") or tags.get("name") or f"unnamed protected area (OSM {el['type']} {el['id']})"
         kind = tags.get("protect_class") and f"protect_class {tags['protect_class']}" or tags.get("boundary") or tags.get("leisure", "")
         try:
             if el["type"] == "way":
