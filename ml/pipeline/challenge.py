@@ -50,6 +50,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--pairs", choices=("all", "period"), default="all",
                    help="all = annual pairs + the long pair (default); period = only first->last (mandatory minimum)")
     p.add_argument("--dry-run", action="store_true", help="estimate time and openEO credits of the district, then stop")
+    p.add_argument("--no-forest-filter", action="store_true",
+                   help="skip the forest-context filter (for comparison only; use with --out-name)")
+    p.add_argument("--fetch-only", action="store_true",
+                   help="only download (cache) the composites of the requested years, no post-processing")
     p.add_argument("--allow-long", action="store_true", help="run even if the dry-run estimate exceeds the time limit")
     p.add_argument("--out-name", default=None, help="results subfolder (default: district or AOI name)")
     p.add_argument("--interactive", action="store_true", help="allow an openEO browser login (default: never prompt)")
@@ -72,6 +76,8 @@ def parse_args(argv=None) -> argparse.Namespace:
         p.error("no default minimum patch size yet (config.C4_MIN_PATCH_HA); pass --min-patch-ha")
     if a.dry_run and a.aoi is not None:
         p.error("--dry-run estimates a district; use it with --district")
+    if a.no_forest_filter and not a.out_name:
+        p.error("--no-forest-filter needs --out-name (it must not overwrite the main results)")
     if a.district == "all" and a.out_name:
         p.error("--out-name needs a single district (with 'all' both would write to one folder)")
     return a
@@ -271,7 +277,12 @@ def _series_key(args, comps, prep) -> dict:
             "years": list(args.year_range), "pairs": args.pairs, "composites": comp,
             "area_key": prep.area.key(), "grid": [prep.area.grid.width, prep.area.grid.height],
             "connectivity": config.PATCH_CONNECTIVITY, "domain_buffer_m": config.C4_DOMAIN_BUFFER_M,
-            "domain_cell_m": config.C4_DOMAIN_CELL_M, "version": 2}
+            "domain_cell_m": config.C4_DOMAIN_CELL_M,
+            "forest_mask": {"union_before_2021": config.C4_MASK_UNION_BEFORE_2021, "filter": config.C4_FOREST_FILTER,
+                            "min_patch_ha": config.C4_FOREST_MIN_PATCH_HA, "connectivity": config.C4_FOREST_CONNECTIVITY,
+                            "farm_dist_m": config.C4_FOREST_FARM_DIST_M,
+                            "farm_classes": list(config.C4_FOREST_FARM_CLASSES)},
+            "version": 3}
 
 
 def _load_series(out: Path, key: dict, pairs):
@@ -355,6 +366,12 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
                    for j in _manifest(year_dir(prep.area, y, args.season_t))["jobs"]}
     comps = fetch_years(prep.area, prep.features, years, args.season_t, non_interactive=not args.interactive)
     timings["composites_s"] = round(time.perf_counter() - t, 1)
+    if args.fetch_only:
+        new = [j for r in comps.values() for j in r.meta["jobs"] if str((j.get("job") or {}).get("id")) not in jobs_before]
+        cr = sum((j.get("job") or {}).get("costs") or 0 for j in new)
+        log.info("%s: composites of %d years cached (%d new job(s), %s credits, %.1f min); --fetch-only: stopping",
+                 out_name, len(comps), len(new), cr, timings["composites_s"] / 60)
+        return {"fetch_only": True, "jobs_this_run": len(new), "credits_this_run": cr, "timings": timings}
     t = time.perf_counter()
     key = _series_key(args, comps, prep)
     series = _load_series(out, key, pairs)
@@ -427,7 +444,7 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
         periods.append({
             "id": p.pair_id, "kind": p.kind, "year": p.after if p.kind == "annual" else None,
             "period_before": pb, "period_after": pa,
-            "forest_mask": f"ESA WorldCover {p.mask_year} {config.WORLDCOVER_VERSIONS[p.mask_year]}",
+            "forest_mask": "ESA " + config.baseline_mask_label(p.mask_year),
             "stats": {"forest_area_ha": round(forest_ha, 2), "loss_area_ha": round(loss_ha, 2),
                       "loss_percent": round(loss_ha / forest_ha * 100, 3) if forest_ha else 0.0},
             "layers": {"before_rgb": layers["urls"][f"rgb_{p.before}"], "after_rgb": layers["urls"][f"rgb_{p.after}"],
@@ -472,7 +489,7 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
     }
     params = {"dndvi_threshold": config.DNDVI_THRESHOLD, "min_patch_ha": args.min_patch_ha,
               "patch_connectivity": config.PATCH_CONNECTIVITY, "season": "/".join(args.season_t),
-              "forest_mask": "ESA WorldCover 2020 v100 for pairs starting before 2021, 2021 v200 otherwise",
+              "forest_mask": {"before_2021": config.baseline_mask_label(2020), "from_2021": config.baseline_mask_label(2021)},
               "composite": "backend per-pixel median of SCL-clear observations (openEO CDSE)",
               "scl_invalid_classes": list(config.SCL_INVALID_CLASSES), "layer_pixel_m": layers["meta"]["pixel_m"]}
     result = build_result(run_id=url_prefix, aoi_id=name, period_before=top["period_before"],
@@ -510,6 +527,8 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    if args.no_forest_filter:
+        config.C4_FOREST_FILTER = False
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S")
     for noisy in ("openeo", "rasterio", "fiona", "pyogrio"):

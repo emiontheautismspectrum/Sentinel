@@ -223,15 +223,18 @@ def write_rasters(out: Path, prep: Prepared, lossyear: np.ndarray, name: str) ->
     g = prep.area.grid
     outside = ~prep.area_mask
     tc = []
-    for y in (2020, 2021):
-        b = prep.forest(y).astype(np.uint8)
+    for arr in (prep.forest(2020), prep.forest(2021), prep.tree_cover(2020)):
+        b = arr.astype(np.uint8)
         b[outside] = 255
         tc.append(b)
     tags = {"crs": f"EPSG:{g.epsg} (WGS 84 / UTM zone {g.epsg - 32600}N)", "resolution_m": f"{g.pixel_size:g}",
-            "source": "ESA WorldCover 10 m 2020 v100 (band 1, baseline for pairs starting before 2021) and "
-                      "2021 v200 (band 2), class 10 Tree cover",
-            "values": "1 tree cover, 0 not tree cover, 255 outside the study area"}
-    p1 = write_geotiff(out / f"tree_cover_{name}.tif", tc, g, names=["tree_cover_2020_baseline", "tree_cover_2021"],
+            "source": "ESA WorldCover 10 m 2020 v100 and 2021 v200, class 10 Tree cover",
+            "bands": f"1 = forest mask of pairs starting before 2021 ({config.baseline_mask_label(2020)}); "
+                     f"2 = forest mask of pairs from 2021 ({config.baseline_mask_label(2021)}); "
+                     "3 = WorldCover 2020 + 2021 tree cover before the forest-context filter",
+            "values": "1 forest / tree cover, 0 not, 255 outside the study area"}
+    p1 = write_geotiff(out / f"tree_cover_{name}.tif", tc, g,
+                       names=["forest_mask_before_2021", "forest_mask_from_2021", "tree_cover_2020_2021_unfiltered"],
                        nodata=255, tags=tags)
     p2 = write_geotiff(out / f"loss_year_{name}.tif", [lossyear], g, names=["loss_year"], nodata=config.C4_LOSSYEAR_NODATA,
                        tags={"crs": tags["crs"], "resolution_m": tags["resolution_m"],

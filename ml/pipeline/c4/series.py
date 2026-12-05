@@ -3,7 +3,7 @@
 Per tile and year: indices from the cached composite. Per pair: the threshold
 detector of pipeline.run (models/threshold.py: loss = forest before AND
 NDVI_after - NDVI_before <= -0.20 where NDVI exists in both years), with the
-forest mask of the pair's WorldCover year (config.baseline_mask_year). The raw
+forest mask of the pair (Prepared.forest: config.baseline_mask_years + forest.py). The raw
 masks of all pairs are kept as bits of one array over the whole study area, so the
 minimum patch filter sees patches that cross tile edges. The filter keeps
 4-connected patches of at least min_patch_ha; a patch's area is its pixel count

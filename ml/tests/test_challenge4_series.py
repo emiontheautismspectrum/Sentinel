@@ -71,7 +71,7 @@ def test_read_tile_bands_scale_and_nodata(tmp_path):
 
 def test_series_cut_across_tiles_mask_years_and_dating(tmp_path):
     # 2019: a cut crossing the tile edge (cols 95-105, 6 x 10 px = 0.6 ha); 2022: a cut at cols 160-170
-    # (grass in WorldCover 2020, forest in 2021 -> found only by pairs that start in 2021 or later)
+    # (grass in WorldCover 2020, forest in 2021: in the union mask of pairs before 2021 and in the 2021 mask)
     cut1 = (10, 16, 95, 105)
     cut2 = (50, 60, 160, 170)
     comps = {
@@ -86,7 +86,7 @@ def test_series_cut_across_tiles_mask_years_and_dating(tmp_path):
     assert bit(s.loss, 0)[cut1[0]:cut1[1], cut1[2]:cut1[3]].all()  # 0.6 ha across the tile edge survives 0.5 ha
     assert bit(s.loss, 0).sum() == 60
     assert bit(s.loss, 1).sum() == 100  # WorldCover 2021 mask
-    assert not bit(s.loss, 2)[cut2[0]:cut2[1], cut2[2]:cut2[3]].any()  # long pair uses WorldCover 2020
+    assert bit(s.loss, 2)[cut2[0]:cut2[1], cut2[2]:cut2[3]].all()  # long pair: union of WorldCover 2020 and 2021
     ly = date_loss(s.loss, pairs)
     assert (ly == 2019).sum() == 60 and (ly == 2022).sum() == 100
     vals = s.values[0]

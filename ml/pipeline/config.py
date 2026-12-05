@@ -141,6 +141,45 @@ WORLDCOVER_URLS = {
 WORLDCOVER_VERSIONS = {2020: "v100", 2021: "v200"}
 
 
+# --- Challenge 4 forest mask, stage 4 (rule written on 2026-12-05 BEFORE any run with it) ---
+# Pairs that start before 2021: UNION of WorldCover 2020 (v100) and 2021 (v200) tree cover.
+# The two maps come from different algorithm versions; ESA states that differences
+# between them are partly algorithm effects, not real change, so WorldCover 2021 tree
+# pixels missing in 2020 are not evidence of new forest (ESA WorldCover 10 m 2021 v200
+# Product User Manual v2.0, and the v200 release notes: "the ESA WorldCover 10m 2021 v200
+# product ... is produced using an improved algorithm version (v200) compared to the 2020
+# map"; https://zenodo.org/records/7254221). Pairs from 2021 on: WorldCover 2021 alone.
+# Forest-context filter on that mask (same WorldCover year(s) for every class used):
+#   a tree pixel stays only if (1) its 8-connected tree-cover patch, counted on the
+#   unfiltered tree cover over the whole processing grid, is >= C4_FOREST_MIN_PATCH_HA, AND
+#   (2) no cropland (40) or built-up (50) pixel of the same year(s) lies within
+#   C4_FOREST_FARM_DIST_M (distance between pixel centres; a pixel that is tree in one map
+#   and cropland/built-up in the other is at 0 m and is removed).
+# The values are fixed here and are not changed after seeing results.
+C4_MASK_UNION_BEFORE_2021 = True
+C4_FOREST_FILTER = True
+C4_FOREST_MIN_PATCH_HA = 5.0
+C4_FOREST_CONNECTIVITY = 8
+C4_FOREST_FARM_DIST_M = 30.0
+C4_FOREST_FARM_CLASSES = (40, 50)  # WorldCover cropland, built-up
+
+
+def baseline_mask_years(period_start_year: int) -> tuple[int, ...]:
+    """WorldCover years whose tree cover forms the forest mask of a pair (stage-4 rule)."""
+    if period_start_year < 2021:
+        return (2020, 2021) if C4_MASK_UNION_BEFORE_2021 else (2020,)
+    return (2021,)
+
+
+def baseline_mask_label(period_start_year_or_key: int) -> str:
+    years = baseline_mask_years(period_start_year_or_key)
+    base = " + ".join(f"WorldCover {y} {WORLDCOVER_VERSIONS[y]}" for y in years) + " tree cover"
+    if C4_FOREST_FILTER:
+        base += (f", forest-context filter (patch >= {C4_FOREST_MIN_PATCH_HA:g} ha, "
+                 f"> {C4_FOREST_FARM_DIST_M:g} m from cropland/built-up)")
+    return base
+
+
 def baseline_mask_year(period_start_year: int) -> int:
     """WorldCover year used as the forest-before mask of a pair (Challenge 4 rule).
 

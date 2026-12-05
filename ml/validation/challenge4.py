@@ -54,9 +54,15 @@ def _read(path: Path) -> np.ndarray:
 
 
 def _pairs(out: Path):
+    """Pairs and series meta of a run; also sets the forest-mask switches the run used."""
     from pipeline.c4.dating import Pair
 
     meta = json.loads((out / "series_meta.json").read_text(encoding="utf-8"))
+    fm = meta["key"].get("forest_mask")
+    if fm is None:  # runs before stage 4: WorldCover 2020 alone before 2021, no filter
+        config.C4_MASK_UNION_BEFORE_2021, config.C4_FOREST_FILTER = False, False
+    else:
+        config.C4_MASK_UNION_BEFORE_2021, config.C4_FOREST_FILTER = fm["union_before_2021"], fm["filter"]
     return [Pair(**p) for p in meta["pairs"]], meta
 
 
@@ -116,7 +122,7 @@ def hansen_eval(name: str, kind: str = "district", aoi: Path | None = None) -> d
         rows.append({
             "pair": p.pair_id, "kind": p.kind, "period_before": bp.label, "period_after": ap.label,
             "hansen_years": [y0, y1], "label_coverage": coverage, "coverage_note": msg,
-            "forest_mask": f"WorldCover {p.mask_year}", "domain_ha": round(float(domain.sum()) * px_ha, 1),
+            "forest_mask": config.baseline_mask_label(p.mask_year), "domain_ha": round(float(domain.sum()) * px_ha, 1),
             "pipeline_loss_ha": round(float((pred & domain).sum()) * px_ha, 2),
             "hansen_loss_ha": round(float((ref & domain).sum()) * px_ha, 2),
             "hansen_loss_by_year_ha": {str(y): round(float(((hansen.lossyear == y - 2000) & domain).sum()) * px_ha, 2)
@@ -228,7 +234,7 @@ def label_sheet(name: str, n: int, seed: int = config.RANDOM_SEED, pair_id: str 
         "pair": pair.pair_id, "period_before": bp, "period_after": ap,
         "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "seed": seed, "sheet_id": sheet_id,
         "models": {"threshold": config.MODEL_VERSION}, "min_patch_ha": meta["key"]["min_patch_ha"],
-        "domain": f"{prep.area.kind} forest domain & WorldCover {pair.mask_year} tree cover & NDVI valid in both years",
+        "domain": f"{prep.area.kind} forest domain & {config.baseline_mask_label(pair.mask_year)} & NDVI valid in both years",
         "pair_choice": (f"given ({pair.pair_id}; the run holds {len(pairs)} pair(s))" if pair_id else
                         "annual pair with the largest mapped loss area (own map, no reference data used)"),
         "pixel_size_m": config.PIXEL_SIZE_M,

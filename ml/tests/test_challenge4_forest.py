@@ -1,0 +1,64 @@
+"""Stage-4 forest mask: union of WorldCover 2020/2021 before 2021 and the forest-context filter."""
+
+import numpy as np
+import pytest
+
+from pipeline import config
+from pipeline.c4.forest import disc, forest_context, large_patches, near_farm
+
+
+def test_mask_years_rule():
+    assert config.baseline_mask_years(2018) == (2020, 2021)
+    assert config.baseline_mask_years(2020) == (2020, 2021)
+    assert config.baseline_mask_years(2021) == (2021,)
+    assert config.baseline_mask_years(2024) == (2021,)
+    assert "2020 v100 + WorldCover 2021 v200" in config.baseline_mask_label(2018)
+    assert config.C4_FOREST_MIN_PATCH_HA == 5.0 and config.C4_FOREST_FARM_DIST_M == 30.0  # pre-declared values
+
+
+def test_disc_radius_three_pixels():
+    d = disc(3.0)
+    assert d.shape == (7, 7) and d[3, 0] and d[0, 3] and not d[0, 0]
+    assert d.sum() == 29  # centres within 3 px
+
+
+def test_large_patches_eight_connected():
+    tree = np.zeros((10, 10), bool)
+    tree[0, 0] = tree[1, 1] = tree[2, 2] = True  # diagonal chain: one 8-connected patch of 3
+    tree[5:7, 5:7] = True  # patch of 4
+    keep = large_patches(tree, 4, 8)
+    assert keep[5:7, 5:7].all() and not keep[0, 0]
+    assert large_patches(tree, 3, 8)[0, 0] and not large_patches(tree, 3, 4)[0, 0]
+
+
+def test_near_farm_is_within_distance_centre_to_centre():
+    farm = np.zeros((1, 10), bool)
+    farm[0, 0] = True
+    nf = near_farm(farm, 30.0, 10.0)
+    assert nf[0, :4].all() and not nf[0, 4:].any()  # 30 m is "within", 40 m is not
+
+
+def _wc(shape, value):
+    return np.full(shape, value, np.uint8)
+
+
+def test_forest_context_patch_and_farm_rules():
+    # 10 m pixels: 5 ha = 500 px
+    wc20 = _wc((40, 60), 30)
+    wc21 = _wc((40, 60), 30)
+    wc20[0:25, 0:25] = 10  # 625 px = 6.25 ha forest block
+    wc21[30:35, 40:50] = 10  # 50 px block only in 2021: small patch -> removed
+    wc21[0:25, 24] = 40  # cropland in 2021 on the block's last column -> those pixels and 3 px around go
+    tree, forest = forest_context([wc20, wc21])
+    assert tree[0:25, 0:25].all() and tree[30:35, 40:50].all()
+    assert not forest[30:35, 40:50].any()  # patch < 5 ha
+    assert not forest[0:25, 24].any() and not forest[0:25, 21].any()  # 0 m and 30 m from cropland
+    assert forest[0:25, 0:21].all()  # 40 m and more from cropland, patch >= 5 ha
+
+
+def test_forest_filter_switch(monkeypatch):
+    monkeypatch.setattr(config, "C4_FOREST_FILTER", False)
+    wc = _wc((5, 5), 10)
+    wc[0, 0] = 40
+    tree, forest = forest_context([wc])
+    assert (tree == forest).all() and forest.sum() == 24
