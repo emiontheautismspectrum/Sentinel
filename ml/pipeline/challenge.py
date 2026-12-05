@@ -518,9 +518,9 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
         "warnings": warnings, "finished_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     (out / "run.json").write_text(json.dumps(run_meta, indent=1), encoding="utf-8")
-    log.info("%s: %d dated polygons, %d in %d-%d, undated %.2f ha; %.1f min, %s openEO credits", name,
-             len(dated["features"]), len(long_fc["features"]), y0, y1, run_meta["undated_ha"],
-             run_meta["timings"]["total_s"] / 60, credits)
+    log.info("%s: %d dated polygons, %d in %d-%d, undated %.2f ha; %.1f min; openEO credits this run %s "
+             "(all composites used: %s)", name, len(dated["features"]), len(long_fc["features"]), y0, y1,
+             run_meta["undated_ha"], run_meta["timings"]["total_s"] / 60, credits_now, credits)
     _ = np
     return run_meta
 

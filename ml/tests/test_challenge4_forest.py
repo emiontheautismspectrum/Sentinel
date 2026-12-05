@@ -62,3 +62,10 @@ def test_forest_filter_switch(monkeypatch):
     wc[0, 0] = 40
     tree, forest = forest_context([wc])
     assert (tree == forest).all() and forest.sum() == 24
+
+
+def test_mask_effect_and_radiometry_modules_import():
+    from validation import c4_mask_effect, c4_radiometry
+
+    assert c4_mask_effect.REMOVED_IF_INSIDE_BELOW == 0.5
+    assert c4_radiometry.PER_TILE > 0
