@@ -19,7 +19,24 @@ commit secrets (`ml/.env`); never delete or overwrite without an explicit yes (m
 - Tests: `cd C:/Projects/Sentinel-c4/ml && $PY -m pytest -q -p no:cacheprovider` (all pass at 3c7bd2c).
 - Scratchpad logs: `C:/Users/user/AppData/Local/Temp/claude/s/176335451766/scratchpad/`.
 
-## Update 20:20 (supersedes "Running now" below)
+## Final state 22:45: stage 4 finished (nothing running)
+
+- Chain v4 was stopped by the host for low memory after Zaamin (complete on a44d4fb); Bostanlyk was rerun alone
+  (`post_chain4b.sh`, commit 349ff22, ml/pipeline identical). Numbers unchanged from the earlier runs.
+- Committed: Zaamin package 349ff22 (21.9 MB); report code 2d4194a (cause on dNDVI_rel vs raw, FIRMS window
+  limitation); docs + examples ec0abbb; Bostanlyk package + README 7faa6f1 (total 81.6 MB, PNG 76.5 MB, GeoTIFFs
+  already DEFLATE + tiled, nothing left out). Vault updated. Not pushed.
+- Open for the owner: label `data/label_sheets/c4_bostanlyk_2023_2024/`; decide whether the logging rule keeps
+  dNDVI_rel (published) or raw dNDVI (3 Bostanlyk polygons change, Zaamin none); review and merge.
+- Second review (after the fixes): the docs claim about the FIRMS window was wrong and is corrected (the 2018->2025
+  layer and result.json use the seven-year window for every polygon). Not fixed (code frozen by the owner; the
+  packaged runs are not affected: per-district processes, deliverables older than run.json, FIRMS cache complete):
+  (a) run.json is written last and not removed at run start, so a crashed dirty rerun could leave new deliverables
+  with an old clean run.json; (b) `--district all` reads the commit at the start of each district, not of the
+  process; (c) the FIRMS 3 h deadline is not checked after a refused batch, so an alternating full/free status can
+  loop.
+
+## Update 20:20 (superseded by the final state above)
 
 - Chain v3 finished without failures: Bostanlyk main run with FIRMS (3726 hotspots), Zaamin causes with
   FIRMS (2879 hotspots), Bostanlyk Hansen + context, radiometry for both districts (no 2022 step).

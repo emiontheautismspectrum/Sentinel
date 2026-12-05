@@ -1,0 +1,329 @@
+group,unit,year,presumed_cause,area_ha,polygons
+district,all,2019,fire,0.0,0
+district,all,2019,logging,2.6,3
+district,all,2019,degradation,0.0,0
+district,all,2019,all,2.6,3
+district,all,2020,fire,0.93,1
+district,all,2020,logging,0.95,1
+district,all,2020,degradation,1.17,2
+district,all,2020,all,3.05,4
+district,all,2021,fire,2.58,2
+district,all,2021,logging,14.1,12
+district,all,2021,degradation,0.53,1
+district,all,2021,all,17.21,15
+district,all,2022,fire,11.82,18
+district,all,2022,logging,12.11,11
+district,all,2022,degradation,0.07,1
+district,all,2022,all,24.0,30
+district,all,2023,fire,0.0,0
+district,all,2023,logging,35.17,10
+district,all,2023,degradation,0.0,0
+district,all,2023,all,35.17,10
+district,all,2024,fire,11.13,6
+district,all,2024,logging,24.77,19
+district,all,2024,degradation,0.51,1
+district,all,2024,all,36.41,26
+district,all,2025,fire,6.45,16
+district,all,2025,logging,12.49,13
+district,all,2025,degradation,3.62,5
+district,all,2025,all,22.56,34
+district,all,undated,fire,21.35,174
+district,all,undated,logging,24.97,80
+district,all,undated,degradation,0.82,18
+district,all,undated,all,47.14,272
+district,all,all,fire,54.26,217
+district,all,all,logging,127.16,149
+district,all,all,degradation,6.72,28
+district,all,all,all,188.14,394
+pair_2018-2025,all,2018-2025,fire,70.46,42
+pair_2018-2025,all,2018-2025,logging,41.39,38
+pair_2018-2025,all,2018-2025,degradation,3.38,2
+pair_2018-2025,all,2018-2025,all,115.23,82
+forest_unit,unnamed protected area (OSM way 224008729),2019,fire,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2019,logging,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2019,degradation,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2019,all,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2020,fire,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2020,logging,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2020,degradation,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2020,all,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2021,fire,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2021,logging,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2021,degradation,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2021,all,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2022,fire,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2022,logging,0.71,1
+forest_unit,unnamed protected area (OSM way 224008729),2022,degradation,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2022,all,0.71,1
+forest_unit,unnamed protected area (OSM way 224008729),2023,fire,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2023,logging,8.56,1
+forest_unit,unnamed protected area (OSM way 224008729),2023,degradation,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2023,all,8.56,1
+forest_unit,unnamed protected area (OSM way 224008729),2024,fire,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2024,logging,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2024,degradation,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2024,all,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2025,fire,1.58,4
+forest_unit,unnamed protected area (OSM way 224008729),2025,logging,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2025,degradation,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),2025,all,1.58,4
+forest_unit,unnamed protected area (OSM way 224008729),undated,fire,1.75,19
+forest_unit,unnamed protected area (OSM way 224008729),undated,logging,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),undated,degradation,0.0,0
+forest_unit,unnamed protected area (OSM way 224008729),undated,all,1.75,19
+forest_unit,unnamed protected area (OSM way 224444321),2019,fire,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2019,logging,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2019,degradation,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2019,all,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2020,fire,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2020,logging,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2020,degradation,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2020,all,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2021,fire,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2021,logging,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2021,degradation,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2021,all,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2022,fire,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2022,logging,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2022,degradation,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2022,all,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2023,fire,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2023,logging,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2023,degradation,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2023,all,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2024,fire,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2024,logging,4.78,1
+forest_unit,unnamed protected area (OSM way 224444321),2024,degradation,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2024,all,4.78,1
+forest_unit,unnamed protected area (OSM way 224444321),2025,fire,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2025,logging,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2025,degradation,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),2025,all,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),undated,fire,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),undated,logging,0.0,0
+forest_unit,unnamed protected area (OSM way 224444321),undated,degradation,0.12,5
+forest_unit,unnamed protected area (OSM way 224444321),undated,all,0.12,5
+forest_unit,Urungach,2019,fire,0.0,0
+forest_unit,Urungach,2019,logging,0.0,0
+forest_unit,Urungach,2019,degradation,0.0,0
+forest_unit,Urungach,2019,all,0.0,0
+forest_unit,Urungach,2020,fire,0.0,0
+forest_unit,Urungach,2020,logging,0.0,0
+forest_unit,Urungach,2020,degradation,0.0,0
+forest_unit,Urungach,2020,all,0.0,0
+forest_unit,Urungach,2021,fire,0.0,0
+forest_unit,Urungach,2021,logging,0.0,0
+forest_unit,Urungach,2021,degradation,0.0,0
+forest_unit,Urungach,2021,all,0.0,0
+forest_unit,Urungach,2022,fire,0.0,0
+forest_unit,Urungach,2022,logging,0.0,0
+forest_unit,Urungach,2022,degradation,0.0,0
+forest_unit,Urungach,2022,all,0.0,0
+forest_unit,Urungach,2023,fire,0.0,0
+forest_unit,Urungach,2023,logging,0.0,0
+forest_unit,Urungach,2023,degradation,0.0,0
+forest_unit,Urungach,2023,all,0.0,0
+forest_unit,Urungach,2024,fire,0.0,0
+forest_unit,Urungach,2024,logging,0.0,0
+forest_unit,Urungach,2024,degradation,0.0,0
+forest_unit,Urungach,2024,all,0.0,0
+forest_unit,Urungach,2025,fire,0.0,0
+forest_unit,Urungach,2025,logging,0.0,0
+forest_unit,Urungach,2025,degradation,0.0,0
+forest_unit,Urungach,2025,all,0.0,0
+forest_unit,Urungach,undated,fire,0.0,0
+forest_unit,Urungach,undated,logging,0.0,0
+forest_unit,Urungach,undated,degradation,0.0,0
+forest_unit,Urungach,undated,all,0.0,0
+forest_unit,Ugam-Chatkal National Park,2019,fire,0.0,0
+forest_unit,Ugam-Chatkal National Park,2019,logging,0.53,1
+forest_unit,Ugam-Chatkal National Park,2019,degradation,0.0,0
+forest_unit,Ugam-Chatkal National Park,2019,all,0.53,1
+forest_unit,Ugam-Chatkal National Park,2020,fire,0.0,0
+forest_unit,Ugam-Chatkal National Park,2020,logging,0.95,1
+forest_unit,Ugam-Chatkal National Park,2020,degradation,0.0,0
+forest_unit,Ugam-Chatkal National Park,2020,all,0.95,1
+forest_unit,Ugam-Chatkal National Park,2021,fire,0.0,0
+forest_unit,Ugam-Chatkal National Park,2021,logging,14.1,12
+forest_unit,Ugam-Chatkal National Park,2021,degradation,0.53,1
+forest_unit,Ugam-Chatkal National Park,2021,all,14.63,13
+forest_unit,Ugam-Chatkal National Park,2022,fire,2.15,11
+forest_unit,Ugam-Chatkal National Park,2022,logging,7.98,7
+forest_unit,Ugam-Chatkal National Park,2022,degradation,0.0,0
+forest_unit,Ugam-Chatkal National Park,2022,all,10.13,18
+forest_unit,Ugam-Chatkal National Park,2023,fire,0.0,0
+forest_unit,Ugam-Chatkal National Park,2023,logging,33.97,6
+forest_unit,Ugam-Chatkal National Park,2023,degradation,0.0,0
+forest_unit,Ugam-Chatkal National Park,2023,all,33.97,6
+forest_unit,Ugam-Chatkal National Park,2024,fire,1.65,1
+forest_unit,Ugam-Chatkal National Park,2024,logging,23.29,15
+forest_unit,Ugam-Chatkal National Park,2024,degradation,0.51,1
+forest_unit,Ugam-Chatkal National Park,2024,all,25.45,17
+forest_unit,Ugam-Chatkal National Park,2025,fire,4.38,6
+forest_unit,Ugam-Chatkal National Park,2025,logging,5.1,7
+forest_unit,Ugam-Chatkal National Park,2025,degradation,3.61,4
+forest_unit,Ugam-Chatkal National Park,2025,all,13.09,17
+forest_unit,Ugam-Chatkal National Park,undated,fire,10.04,98
+forest_unit,Ugam-Chatkal National Park,undated,logging,21.51,76
+forest_unit,Ugam-Chatkal National Park,undated,degradation,0.26,16
+forest_unit,Ugam-Chatkal National Park,undated,all,31.81,190
+forest_unit,Ugam-Chatkal Biosphere Reserve,2019,fire,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2019,logging,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2019,degradation,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2019,all,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2020,fire,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2020,logging,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2020,degradation,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2020,all,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2021,fire,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2021,logging,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2021,degradation,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2021,all,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2022,fire,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2022,logging,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2022,degradation,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2022,all,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2023,fire,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2023,logging,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2023,degradation,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2023,all,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2024,fire,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2024,logging,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2024,degradation,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2024,all,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2025,fire,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2025,logging,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2025,degradation,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,2025,all,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,undated,fire,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,undated,logging,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,undated,degradation,0.0,0
+forest_unit,Ugam-Chatkal Biosphere Reserve,undated,all,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2019,fire,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2019,logging,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2019,degradation,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2019,all,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2020,fire,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2020,logging,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2020,degradation,0.51,1
+forest_unit,Besh-Aral State Nature Reserve,2020,all,0.51,1
+forest_unit,Besh-Aral State Nature Reserve,2021,fire,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2021,logging,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2021,degradation,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2021,all,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2022,fire,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2022,logging,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2022,degradation,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2022,all,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2023,fire,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2023,logging,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2023,degradation,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2023,all,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2024,fire,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2024,logging,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2024,degradation,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2024,all,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2025,fire,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2025,logging,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2025,degradation,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,2025,all,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,undated,fire,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,undated,logging,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,undated,degradation,0.0,0
+forest_unit,Besh-Aral State Nature Reserve,undated,all,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2019,fire,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2019,logging,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2019,degradation,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2019,all,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2020,fire,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2020,logging,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2020,degradation,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2020,all,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2021,fire,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2021,logging,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2021,degradation,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2021,all,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2022,fire,1.41,1
+forest_unit,Sayram-Ugam State National Nature Park,2022,logging,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2022,degradation,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2022,all,1.41,1
+forest_unit,Sayram-Ugam State National Nature Park,2023,fire,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2023,logging,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2023,degradation,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2023,all,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2024,fire,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2024,logging,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2024,degradation,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2024,all,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2025,fire,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2025,logging,2.69,3
+forest_unit,Sayram-Ugam State National Nature Park,2025,degradation,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,2025,all,2.69,3
+forest_unit,Sayram-Ugam State National Nature Park,undated,fire,0.71,14
+forest_unit,Sayram-Ugam State National Nature Park,undated,logging,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,undated,degradation,0.0,0
+forest_unit,Sayram-Ugam State National Nature Park,undated,all,0.71,14
+forest_unit,Chatkal Biosphere Reserve,2019,fire,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2019,logging,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2019,degradation,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2019,all,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2020,fire,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2020,logging,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2020,degradation,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2020,all,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2021,fire,2.58,2
+forest_unit,Chatkal Biosphere Reserve,2021,logging,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2021,degradation,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2021,all,2.58,2
+forest_unit,Chatkal Biosphere Reserve,2022,fire,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2022,logging,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2022,degradation,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2022,all,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2023,fire,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2023,logging,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2023,degradation,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2023,all,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2024,fire,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2024,logging,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2024,degradation,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2024,all,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2025,fire,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2025,logging,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2025,degradation,0.0,0
+forest_unit,Chatkal Biosphere Reserve,2025,all,0.0,0
+forest_unit,Chatkal Biosphere Reserve,undated,fire,0.0,0
+forest_unit,Chatkal Biosphere Reserve,undated,logging,0.0,0
+forest_unit,Chatkal Biosphere Reserve,undated,degradation,0.0,0
+forest_unit,Chatkal Biosphere Reserve,undated,all,0.0,0
+forest_unit,Kara-Buura Nature Park,2019,fire,0.0,0
+forest_unit,Kara-Buura Nature Park,2019,logging,0.0,0
+forest_unit,Kara-Buura Nature Park,2019,degradation,0.0,0
+forest_unit,Kara-Buura Nature Park,2019,all,0.0,0
+forest_unit,Kara-Buura Nature Park,2020,fire,0.0,0
+forest_unit,Kara-Buura Nature Park,2020,logging,0.0,0
+forest_unit,Kara-Buura Nature Park,2020,degradation,0.0,0
+forest_unit,Kara-Buura Nature Park,2020,all,0.0,0
+forest_unit,Kara-Buura Nature Park,2021,fire,0.0,0
+forest_unit,Kara-Buura Nature Park,2021,logging,0.0,0
+forest_unit,Kara-Buura Nature Park,2021,degradation,0.0,0
+forest_unit,Kara-Buura Nature Park,2021,all,0.0,0
+forest_unit,Kara-Buura Nature Park,2022,fire,0.0,0
+forest_unit,Kara-Buura Nature Park,2022,logging,0.0,0
+forest_unit,Kara-Buura Nature Park,2022,degradation,0.0,0
+forest_unit,Kara-Buura Nature Park,2022,all,0.0,0
+forest_unit,Kara-Buura Nature Park,2023,fire,0.0,0
+forest_unit,Kara-Buura Nature Park,2023,logging,0.0,0
+forest_unit,Kara-Buura Nature Park,2023,degradation,0.0,0
+forest_unit,Kara-Buura Nature Park,2023,all,0.0,0
+forest_unit,Kara-Buura Nature Park,2024,fire,0.0,0
+forest_unit,Kara-Buura Nature Park,2024,logging,0.0,0
+forest_unit,Kara-Buura Nature Park,2024,degradation,0.0,0
+forest_unit,Kara-Buura Nature Park,2024,all,0.0,0
+forest_unit,Kara-Buura Nature Park,2025,fire,0.0,0
+forest_unit,Kara-Buura Nature Park,2025,logging,0.0,0
+forest_unit,Kara-Buura Nature Park,2025,degradation,0.0,0
+forest_unit,Kara-Buura Nature Park,2025,all,0.0,0
+forest_unit,Kara-Buura Nature Park,undated,fire,0.0,0
+forest_unit,Kara-Buura Nature Park,undated,logging,0.0,0
+forest_unit,Kara-Buura Nature Park,undated,degradation,0.0,0
+forest_unit,Kara-Buura Nature Park,undated,all,0.0,0

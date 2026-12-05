@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -316,6 +317,68 @@ def _norm_section(load) -> str:
     return "\n".join(lines)
 
 
+def _recause(props: dict, dndvi: float):
+    """The cause rules again for one published polygon, with another mean dNDVI. Shape and road enter the
+    rules only as pass / fail, which cause_evidence states (PP >= 0.4, road <= 200 m)."""
+    from pipeline import cause as cm
+
+    ev = props["cause_evidence"].split("; ")
+    pp = next((t for t in ev if t.startswith("PP ")), "")
+    road = next((t for t in ev if t.startswith("road ")), "")
+    near = f"<={cm.LOGGING_ROAD_MAX_M:.0f} m" in road
+    rd = None if not props["roads_checked"] else (0.0 if near else math.inf)
+    fc = props["firms_count"] if props["firms_checked"] else None
+    return cm.classify(dndvi, props["mean_dnbr"], 1.0 if f">={cm.LOGGING_PP_MIN}" in pp else 0.0, fc, rd,
+                       props["mean_dndbi"])
+
+
+def _cause_basis_section(load) -> str:
+    from pipeline.cause import LOGGING_DNDVI_MAX
+
+    lines = ["### Presumed cause on normalised vs raw dNDVI (deviation from the pre-declaration)", "",
+             "The cause rules were declared on the polygon's mean dNDVI before stage 4. With the background "
+             "normalisation the published causes apply the unchanged logging rule (mean dNDVI <= "
+             f"{LOGGING_DNDVI_MAX:g}, `pipeline/cause.py`) to the mean dNDVI_rel, the quantity the detection uses. "
+             "That was not stated before the runs: the adversarial review found it, and it was then declared in "
+             "`pipeline/config.py` without changing any value. Below, the cause of every published polygon "
+             "(dated layer) is recomputed with the raw mean (mean dNDVI_rel + the pair's background from run.json, "
+             "4 decimals). Fire and clearing/construction do not depend on dNDVI, so only logging vs degradation "
+             "can change. The last line counts the polygons whose published cause and confidence the "
+             "recomputation reproduces from dNDVI_rel (a check of the recomputation); changes are counted against "
+             "that recomputation.", ""]
+    for d in config.C4_DISTRICTS:
+        run, fc = load(R / d / "run.json"), load(R / d / f"loss_{d}.geojson")
+        if not (run and fc and run.get("dndvi_normalise")):
+            lines += [f"`{d}`: no normalised run.", ""]
+            continue
+        bg = run.get("dndvi_background") or {}
+        tab: dict = {}
+        moved, same, n = [], 0, 0
+        for f in fc["features"]:
+            p = f["properties"]
+            if p.get("mean_dndvi") is None:
+                continue
+            n += 1
+            pid = f"{p['period_before'][:4]}_{p['period_after'][:4]}"
+            rel = float(p["mean_dndvi"])
+            raw = rel + float((bg.get(pid) or {}).get("median_dndvi") or 0.0)
+            a, b = _recause(p, rel), _recause(p, raw)
+            same += (a.presumed_cause, a.cause_confidence) == (p["presumed_cause"], p["cause_confidence"])
+            for k, c in ((0, p["presumed_cause"]), (1, b.presumed_cause)):
+                t = tab.setdefault(c, [[0.0, 0], [0.0, 0]])[k]
+                t[0] += p["area_ha"]
+                t[1] += 1
+            if b.presumed_cause != a.presumed_cause:
+                moved.append(f"#{p['id']} ({pid}, {p['area_ha']:.2f} ha, dNDVI_rel {rel:.3f} / raw {raw:.3f}): "
+                             f"{a.presumed_cause} -> {b.presumed_cause}")
+        rows = [[c, f"{v[0][0]:.2f} ({v[0][1]})", f"{v[1][0]:.2f} ({v[1][1]})"] for c, v in sorted(tab.items())]
+        lines += [f"`{d}`:", "", _table(["Presumed cause", "Published (dNDVI_rel): ha (polygons)",
+                                         "With raw dNDVI: ha (polygons)"], rows), "",
+                  ("Polygons that change: " + "; ".join(moved) + "." if moved else "No polygon changes cause.")
+                  + f" Published cause and confidence reproduced for {same} of {n} polygons.", ""]
+    return "\n".join(lines)
+
+
 def _credits_table(run: dict) -> str:
     rows = []
     for y, js in sorted(run["openeo"]["per_year"].items()):
@@ -478,6 +541,99 @@ def _district_section(load, d: str) -> str:
     return "\n".join(lines)
 
 
+def _labelled_sheet(sheet_dir: Path, m: dict) -> list[str] | None:
+    """Bostanlyk Level 1 from a labelled sheet: final labels, the first interpreter's original labels
+    (the final ones, except where label_review_*.csv records her original label), the AI interpreter's
+    blind labels, agreement and the stratified estimates. None if the sheet is not labelled."""
+    from validation import reference_points as rp
+
+    aoi = m["aoi"]
+    final_p, review_p, ai_p = (sheet_dir / f"labels_{aoi}.csv", sheet_dir / f"label_review_{aoi}.csv",
+                               sheet_dir / f"claude_labels_{aoi}.csv")
+    if not (final_p.exists() and review_p.exists() and ai_p.exists()):
+        return None
+    final, ai = rp.read_labels(final_p), rp.read_labels(ai_p)
+    with review_p.open(encoding="utf-8-sig", newline="") as fh:
+        review = list(csv.DictReader(fh))
+    first = dict(final)
+    first.update({r["point_id"].strip(): (r["emi_original"] or "").strip() for r in review})
+    ids = [p["id"] for p in m["points"]]
+    stratum = {p["id"]: p["stratum"] for p in m["points"]}
+    N = m["stratum_pixels"]
+    accept_ai = sum(r["final"].strip() == r["claude_blind"].strip() for r in review)
+    final_is_ai = all(final.get(i, "") == ai.get(i, "") for i in ids)
+    unlabelled_first = sorted(i for i in ids if not first.get(i))
+
+    def counts(lab, h):
+        sel = [i for i in ids if stratum[i] == h]
+        return (len(sel), sum(lab.get(i) in ("loss", "no_loss") for i in sel), sum(lab.get(i) == "loss" for i in sel),
+                sum(lab.get(i) == "unsure" for i in sel))
+
+    rows, mrows, est = [], [], {}
+    for h in sorted(N):
+        n, used, loss, uns = counts(final, h)
+        rows.append([h, f"{N[h]:,}", n, used, loss, uns])
+    for name, lab in (("Final (adjudicated)", final), ("Emi's original labels (sensitivity)", first)):
+        r = est[name] = rp.estimate(m["points"], lab, N)
+        t = r["models"]["threshold"]
+        used = " / ".join(str(counts(lab, h)[1]) for h in sorted(N))
+        sh = r.get("reference_loss_share") or {}
+        mrows.append([name, f"{r['points_used']} ({used})", f"{_f(t['precision'])} {_ci(t['precision_ci'])}",
+                      f"{_f(t['recall'])} {_ci(t['recall_ci'])}", f"{_f(t['f1'])} {_ci(t['f1_ci'])}",
+                      f"{_f(sh.get('estimate'), 4)} {_ci(sh.get('ci'))}"])
+    arows, kappa = [], {}
+    for scope, sel in [("all points", ids)] + [(h, [i for i in ids if stratum[i] == h]) for h in sorted(N)]:
+        a = rp.agreement(first, ai, sel)
+        kappa[scope] = a["kappa"]
+        pct = f"{a['both_decided_agree'] / a['both_decided']:.1%}" if a["both_decided"] else "n/a"
+        arows.append([scope, a["points"], a["both_decided"], f"{a['both_decided_agree']} ({pct})",
+                      _f(a["kappa"], 2) if a["kappa"] is not None else "undefined"])
+    a_all = rp.agreement(first, ai, ids)
+    cross = ", ".join(" / ".join(x or "empty" for x in k.split("|")) + f": {v}" for k, v in a_all["table"].items() if v)
+    no_loss_loss = sorted(i for i in ids if stratum[i] == "predicted_no_loss" and final.get(i) == "loss")
+    first_no_loss_loss = sorted(i for i in ids if stratum[i] == "predicted_no_loss" and first.get(i) == "loss")
+    ef, eo = est["Final (adjudicated)"], est["Emi's original labels (sensitivity)"]
+    share_f = (ef.get("reference_loss_share") or {}).get("estimate")
+    rec_f, rec_o = ef["models"]["threshold"]["recall"], eo["models"]["threshold"]["recall"]
+    k_pl = kappa.get("predicted_loss")
+    reading = (
+        "Reading: precision is the only usable number. Recall depends on whether any point of the predicted_no_loss "
+        f"stratum ({N.get('predicted_no_loss', 0):,} pixels against {N.get('predicted_loss', 0):,} mapped as loss) "
+        f"is loss: in the final labels {len(no_loss_loss)} "
+        + (f"is ({', '.join(no_loss_loss)})" if no_loss_loss else "are")
+        + f", which puts reference loss at {_f(share_f, 3)} of the domain and recall at {_f(rec_f, 3)}; in Emi's "
+        f"original labels {len(first_no_loss_loss)} "
+        + ("are" if len(first_no_loss_loss) != 1 else "is") + f", and recall is {_f(rec_o, 3)}. Neither recall is "
+        "constrained (see the intervals).")
+    if k_pl is not None and k_pl < 0.2:
+        reading += (f" Inside predicted_loss the two interpreters agree no better than chance (kappa {_f(k_pl, 2)}), "
+                    "so precision itself depends on who labelled.")
+    return [
+        "", f"Bostanlyk Level 1, sheet `{aoi}` ({len(ids)} points spread over the forest domain of the district run, "
+        f"strata {m['allocation']}). **The estimate covers only pair {m['pair']}** ({m['period_before']} vs "
+        f"{m['period_after']}, July-August composites), not the other annual pairs, the 2018->2025 pair or the "
+        "dated layer.", "",
+        f"Interpreters: Emi (human) and **Claude, an AI**, as second interpreter (labels recorded, per the owner, "
+        "blind and before reading Emi's file). They differ on "
+        f"{len(review)} points; **Emi adjudicated all of them after seeing the AI's labels** and accepted the AI's "
+        f"label on {accept_ai} of {len(review)}. "
+        + ("The final labels are therefore the AI's labels on every point" if final_is_ai else
+           "The final labels differ from the AI's on some points")
+        + (f" (Emi left {', '.join(unlabelled_first)} empty)." if unlabelled_first else ".")
+        + " Emi's original labels below are the final labels except at the review points, where "
+        f"`{review_p.name}` records her original label.", "",
+        "Points per stratum (final labels; unsure points are excluded from the estimates):", "",
+        _table(["Stratum", "Pixels", "Points", "Used (loss + no_loss)", "Loss", "Unsure"], rows), "",
+        "Threshold model, stratified design-based estimates (Stehman 2014; `validation.reference_points`), 95 % "
+        "Wilson intervals with the effective sample size, F1 by stratified bootstrap:", "",
+        _table(["Labels", "Points used (predicted_loss / predicted_no_loss)", "Precision", "Recall", "F1",
+                "Reference loss share of the domain"], mrows), "",
+        "Agreement of Emi's original labels with the AI's blind labels (sample counts, not area-weighted; Cohen's "
+        "kappa on the points both decided; it is 0 when one interpreter used a single label on them):", "",
+        _table(["Scope", "Points", "Both decided", "Agree", "Cohen's kappa"], arows), "",
+        f"Cross table, Emi / AI: {cross}.", "", reading]
+
+
 def _manual_section(load, zaamin_ref: Path | None) -> str:
     lines = ["### Manual validation", ""]
     ref = load(zaamin_ref) if zaamin_ref and zaamin_ref.exists() else None
@@ -503,6 +659,11 @@ def _manual_section(load, zaamin_ref: Path | None) -> str:
                  f"the `{m.get('area')}` AOI (16 km2 inside the Bostanlyk district, run `{m.get('run')}`; the "
                  "district run was not started, see the estimate above)")
         old = sorted(p_.name for p_ in (config.LABEL_SHEET_DIR / "_superseded").glob("c4_*") if p_.is_dir())
+        done = _labelled_sheet(sheets[-1].parent, m) if m.get("area_kind") == "district" else None
+        if done:
+            lines += done + (["", f"Sheets made from earlier predictions are kept, unlabelled, in "
+                              f"`data/label_sheets/_superseded/` ({', '.join(old)}); do not label them."] if old else [])
+            return "\n".join(lines)
         lines += ["", f"Bostanlyk: a new sheet `{sheets[-1].parent.name}` from {where}: {len(m['points'])} points, "
                       f"strata {m['allocation']}, pair {m['period_before']} vs {m['period_after']}, July-August "
                       f"composites, min patch {m['min_patch_ha']} ha, pair chosen as {m['pair_choice']}. "
@@ -537,11 +698,25 @@ def _archa_section(load) -> str:
 
 LIMITS = """### Limitations (Challenge 4)
 
+- **Bostanlyk manual accuracy is one pair and AI-labelled.** It covers pair 2023_2024 only (60 points); the second
+  interpreter is an AI (Claude), Emi adjudicated every disagreement after seeing its labels, and the final labels
+  equal the AI's. The two interpreters agree at chance level on the predicted-loss points, so precision depends on
+  who labelled (see Manual validation), and recall is not constrained by 60 points.
 - **Presumed cause without field data.** Fire / logging / degradation come from fixed rules on dNBR, dNDVI, shape,
-  roads and fire hotspots, written before the results and never checked on the ground or tuned.
+  roads and fire hotspots, written before the results and never checked on the ground or tuned. One deviation:
+  in stage 4 the logging rule reads the background-normalised dNDVI, which was declared only after the runs (see
+  "Presumed cause on normalised vs raw dNDVI" for its effect).
 - **Fire hotspots not checked** when `FIRMS_MAP_KEY` is not set (see "FIRMS checked" per district): in stage-4
   runs a fire label without a hotspot has confidence low at most, and clearing/construction without FIRMS is low;
   small or low-severity fires are likely labelled degradation or logging.
+- **A hotspot is near in space and long in time.** When FIRMS is checked, one MODIS / VIIRS hotspot within 1 km of
+  the polygon at any time between the two composites of its pair makes it fire: in the dated layer
+  (`loss_<district>.geojson`) about 14 months (1 July of the first year to 31 August of the second) for dated
+  polygons and the whole 2018-07-01..2025-08-31 for undated ones; in the 2018->2025 layer
+  (`loss_2018_2025_<district>.geojson`, also the polygons of `result.json`) the whole seven years for every
+  polygon, dated or not. So the same place can be fire in the 2018->2025 layer and not in the dated layer.
+  A field or stubble burn next to the forest in that window is enough, so some fire labels may be clearings or
+  die-off near a burn; the hotspot dates were not compared with the loss.
 - **Tree cover outside forest.** WorldCover "tree cover" includes orchards, shelterbelts and trees in villages in
   the irrigated plains. The stage-4 forest-context filter (patch >= 5 ha, more than 30 m from cropland / built-up) removes
   most of it, but large orchards and tree belts away from mapped cropland stay, and WorldCover cropland errors
@@ -575,6 +750,17 @@ LIMITS = """### Limitations (Challenge 4)
   forest (section above; compare raw and normalised). It removes one number per pair for the whole area: shifts that
   differ between elevations, slopes or forest types stay, and a real decline of the whole forest (for example a
   drought die-off everywhere) is removed as well. dNBR and dNDBI (cause rules) are not normalised.
+- **Normalisation under-estimates burn area.** Subtracting a negative background moves the threshold on the raw
+  dNDVI further down (pair 2020_2021 in Zaamin: background -0.0697, so about -0.27 raw), and a burn whose drop is
+  moderate loses most of its area. Zaamin, runs of 2026-12-05: the 2021 fire polygon id 11 (FIRMS hotspots on
+  1 August 2021) is 2.01 ha, while the raw-dNDVI run maps 11.58 ha at the same place (all of it inside the
+  filtered forest mask, so not the filter); of those 11.58 ha the normalised run dates 2.01 ha to 2021 and 0.45 ha
+  to 2022, finds 4.03 ha only in the 2018->2025 pair (undated) and 5.09 ha not at all.
+- **A fire inside the July-August window is diluted by the median composite.** Each year is the median of the clear
+  observations from 1 July to 31 August, so a fire in that window leaves pre-fire observations in the after
+  composite: the drop of the pair is weaker than the burn (the Zaamin fire above burned on 1 August 2021, about
+  half-way through the window), and the rest of the loss appears in the next pair or only in 2018->2025. Not
+  checked per observation.
 - **Archa (open juniper) under-detection.** Loss is only searched inside WorldCover tree cover; global masks miss
   much open juniper woodland (see the check above), so loss there is missed.
 - **Terrain shadows** on steep north-facing slopes are not corrected (no DEM illumination mask); different sun
@@ -595,7 +781,8 @@ def render_section(load, zaamin_ref: Path | None = None) -> str:
     parts = ["Generated from `data/results/challenge4/` by `python -m validation.challenge4 report`. Brief: Zaamin "
              "and Bostanlyk districts, forest loss 2018-2025, July-August composites, loss year and presumed cause; "
              "accuracy against Hansen GFC and manual points with precision, recall and F1 (no plain accuracy).",
-             _patch_section(load), _mask_section(load), _radiometry_section(load), _norm_section(load)]
+             _patch_section(load), _mask_section(load), _radiometry_section(load), _norm_section(load),
+             _cause_basis_section(load)]
     for d in config.C4_DISTRICTS:
         parts.append(_district_section(load, d))
     parts.append(_manual_section(load, zaamin_ref))
