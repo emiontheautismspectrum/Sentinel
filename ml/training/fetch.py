@@ -110,12 +110,13 @@ class Budget:
 
 def _get_small(url: str, session: requests.Session, budget: Budget, split: str) -> bytes:
     for attempt in range(config.UKR_HTTP_RETRIES):
+        budget.check(1)  # refuse once the cap is reached, before any byte is asked for
         try:
             r = session.get(url, timeout=(30, 120))
+            budget.add(len(r.content), split)  # error bodies count too
             if r.status_code == 404:
                 raise PipelineError(f"not found on Hugging Face: {url}")
             r.raise_for_status()
-            budget.add(len(r.content), split)
             return r.content
         except (requests.RequestException, urllib3.exceptions.HTTPError, OSError) as exc:
             wait = min(60, 2 ** attempt)

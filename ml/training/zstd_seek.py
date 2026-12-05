@@ -48,12 +48,13 @@ class RemoteArchive:
     size: int = 0
     window_descriptor: int = 0
     window_size: int = 0
-    bytes_downloaded: int = 0
+    bytes_downloaded: int = 0  # every byte received, failed reads included
     chunk: int = 1 << 20
     workers: int = 8
     read_timeout: float = 4.0
     _session: requests.Session = field(default_factory=requests.Session, repr=False)
     _local: threading.local = field(default_factory=threading.local, repr=False)
+    _count_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def open(self) -> "RemoteArchive":
         r = self._session.head(self.url, allow_redirects=True, timeout=(30, 120))
@@ -86,7 +87,17 @@ class RemoteArchive:
                         raise requests.HTTPError(f"HTTP {r.status_code}, link refreshed")
                     if r.status_code != 206:  # never read a full-file reply into memory
                         raise requests.HTTPError(f"range request answered with HTTP {r.status_code}")
-                    data = r.raw.read(end - start + 1, decode_content=True)
+                    want, buf = end - start + 1, bytearray()
+                    try:
+                        while len(buf) < want:
+                            piece = r.raw.read(min(1 << 16, want - len(buf)), decode_content=True)
+                            if not piece:
+                                break
+                            buf += piece
+                    finally:  # bytes of a failed or short read count against the cap too
+                        with self._count_lock:
+                            self.bytes_downloaded += len(buf)
+                    data = bytes(buf)
                 if len(data) != end - start + 1:
                     raise requests.HTTPError(f"short read {len(data)} of {end - start + 1} bytes")
                 return data
@@ -110,7 +121,6 @@ class RemoteArchive:
         parts = [(a, min(a + self.chunk, end) - 1) for a in range(start, end, self.chunk)]
         with ThreadPoolExecutor(self.workers) as ex:
             data = b"".join(ex.map(lambda p: self._get_one(url, *p), parts))
-        self.bytes_downloaded += len(data)
         return data
 
 
