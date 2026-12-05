@@ -356,3 +356,11 @@ def test_labelled_sheet_section(tmp_path):
     assert "| predicted_loss | 100 | 4 | 3 | 2 | 1 |" in text  # final labels: 3 used, 2 loss, 1 unsure
     assert "1 is (P008)" in text  # the only loss point of predicted_no_loss in the final labels
     assert ct._labelled_sheet(tmp_path / "missing", m) is None
+    first = [emi.get(p["id"], lab) for p, lab in zip(pts, final)]
+    write("emi_labels_c4_x_2023_2024.csv", [f"{p['id']},{p['lon']},{p['lat']},{lab}" for p, lab in zip(pts, first)],
+          "point_id,lon,lat,label")
+    assert "it matches the emi_original column" in "\n".join(ct._labelled_sheet(tmp_path, m))
+    first[0] = "no_loss"  # P001 differs from the final label but is not a review point
+    write("emi_labels_c4_x_2023_2024.csv", [f"{p['id']},{p['lon']},{p['lat']},{lab}" for p, lab in zip(pts, first)],
+          "point_id,lon,lat,label")
+    assert "does **not** match" in "\n".join(ct._labelled_sheet(tmp_path, m))

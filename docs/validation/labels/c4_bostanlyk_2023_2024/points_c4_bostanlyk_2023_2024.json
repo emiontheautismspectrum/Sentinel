@@ -1,0 +1,577 @@
+{
+ "aoi": "c4_bostanlyk_2023_2024",
+ "area": "bostanlyk",
+ "area_kind": "district",
+ "run": "bostanlyk",
+ "pair": "2023_2024",
+ "period_before": "2023-07-01/2023-08-31",
+ "period_after": "2024-07-01/2024-08-31",
+ "created_utc": "2026-12-05T14:38:27Z",
+ "seed": 42,
+ "sheet_id": "42_60_2023-07-01/2023-08-31_2024-07-01/2024-08-31_7886b751425e307d",
+ "models": {
+  "threshold": "threshold_v1"
+ },
+ "min_patch_ha": 0.5,
+ "domain": "district forest domain & WorldCover 2021 v200 tree cover, forest-context filter (patch >= 5 ha, > 30 m from cropland/built-up) & NDVI valid in both years",
+ "pair_choice": "annual pair with the largest mapped loss area (own map, no reference data used)",
+ "pixel_size_m": 10.0,
+ "strata_rule": "predicted_loss = threshold loss of the pair after the minimum patch filter; predicted_no_loss = rest of the domain",
+ "stratum_pixels": {
+  "predicted_loss": 3816,
+  "predicted_no_loss": 2665049
+ },
+ "allocation": {
+  "predicted_loss": 30,
+  "predicted_no_loss": 30
+ },
+ "shares": {
+  "predicted_loss": 0.5,
+  "predicted_no_loss": 0.5
+ },
+ "labels_csv": "labels_c4_bostanlyk_2023_2024.csv",
+ "points": [
+  {
+   "id": "P001",
+   "lon": 69.969642,
+   "lat": 41.599863,
+   "row": 8419,
+   "col": 4080,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P002",
+   "lon": 69.971906,
+   "lat": 41.710631,
+   "row": 7189,
+   "col": 4085,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P003",
+   "lon": 69.638811,
+   "lat": 41.490306,
+   "row": 9661,
+   "col": 1332,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P004",
+   "lon": 69.874953,
+   "lat": 41.670067,
+   "row": 7648,
+   "col": 3283,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P005",
+   "lon": 70.178701,
+   "lat": 41.746164,
+   "row": 6773,
+   "col": 5800,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P006",
+   "lon": 70.135037,
+   "lat": 41.697966,
+   "row": 7313,
+   "col": 5444,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P007",
+   "lon": 69.63906,
+   "lat": 41.491296,
+   "row": 9650,
+   "col": 1334,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P008",
+   "lon": 70.134139,
+   "lat": 41.557736,
+   "row": 8870,
+   "col": 5457,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P009",
+   "lon": 69.969054,
+   "lat": 41.600679,
+   "row": 8410,
+   "col": 4075,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P010",
+   "lon": 69.892928,
+   "lat": 41.632099,
+   "row": 8068,
+   "col": 3437,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P011",
+   "lon": 69.803774,
+   "lat": 41.364609,
+   "row": 11045,
+   "col": 2722,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P012",
+   "lon": 69.970364,
+   "lat": 41.600037,
+   "row": 8417,
+   "col": 4086,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P013",
+   "lon": 69.938327,
+   "lat": 41.707757,
+   "row": 7224,
+   "col": 3806,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P014",
+   "lon": 69.642395,
+   "lat": 41.489296,
+   "row": 9672,
+   "col": 1362,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P015",
+   "lon": 70.038123,
+   "lat": 41.679878,
+   "row": 7524,
+   "col": 4640,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P016",
+   "lon": 69.879446,
+   "lat": 41.452509,
+   "row": 10063,
+   "col": 3345,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P017",
+   "lon": 70.037988,
+   "lat": 41.678979,
+   "row": 7534,
+   "col": 4639,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P018",
+   "lon": 69.973545,
+   "lat": 41.50021,
+   "row": 9525,
+   "col": 4125,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P019",
+   "lon": 69.972925,
+   "lat": 41.498774,
+   "row": 9541,
+   "col": 4120,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P020",
+   "lon": 70.216789,
+   "lat": 41.463216,
+   "row": 9910,
+   "col": 6161,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P021",
+   "lon": 69.82124,
+   "lat": 41.403398,
+   "row": 10613,
+   "col": 2864,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P022",
+   "lon": 70.1412,
+   "lat": 41.720243,
+   "row": 7065,
+   "col": 5492,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P023",
+   "lon": 69.715139,
+   "lat": 41.568221,
+   "row": 8791,
+   "col": 1962,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P024",
+   "lon": 69.760184,
+   "lat": 41.645574,
+   "row": 7929,
+   "col": 2330,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P025",
+   "lon": 69.942635,
+   "lat": 41.689978,
+   "row": 7421,
+   "col": 3844,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P026",
+   "lon": 69.756073,
+   "lat": 41.653437,
+   "row": 7842,
+   "col": 2295,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P027",
+   "lon": 69.715497,
+   "lat": 41.568039,
+   "row": 8793,
+   "col": 1965,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P028",
+   "lon": 69.874365,
+   "lat": 41.670973,
+   "row": 7638,
+   "col": 3278,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P029",
+   "lon": 70.304811,
+   "lat": 41.826762,
+   "row": 5863,
+   "col": 6835,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P030",
+   "lon": 69.909322,
+   "lat": 41.525596,
+   "row": 9249,
+   "col": 3586,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P031",
+   "lon": 69.752,
+   "lat": 41.674991,
+   "row": 7603,
+   "col": 2259,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P032",
+   "lon": 69.8662,
+   "lat": 41.662298,
+   "row": 7735,
+   "col": 3211,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P033",
+   "lon": 70.027025,
+   "lat": 41.586304,
+   "row": 8564,
+   "col": 4560,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P034",
+   "lon": 69.771931,
+   "lat": 41.623698,
+   "row": 8171,
+   "col": 2430,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P035",
+   "lon": 69.938333,
+   "lat": 41.708118,
+   "row": 7220,
+   "col": 3806,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P036",
+   "lon": 69.781037,
+   "lat": 41.662007,
+   "row": 7745,
+   "col": 2502,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P037",
+   "lon": 69.939444,
+   "lat": 41.701894,
+   "row": 7289,
+   "col": 3816,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P038",
+   "lon": 70.028567,
+   "lat": 41.58521,
+   "row": 8576,
+   "col": 4573,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P039",
+   "lon": 69.973808,
+   "lat": 41.501739,
+   "row": 9508,
+   "col": 4127,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P040",
+   "lon": 70.243288,
+   "lat": 41.796191,
+   "row": 6210,
+   "col": 6329,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P041",
+   "lon": 70.02846,
+   "lat": 41.586021,
+   "row": 8567,
+   "col": 4572,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P042",
+   "lon": 69.579336,
+   "lat": 41.443603,
+   "row": 10183,
+   "col": 839,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P043",
+   "lon": 69.9694,
+   "lat": 41.599775,
+   "row": 8420,
+   "col": 4078,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P044",
+   "lon": 69.959659,
+   "lat": 41.533474,
+   "row": 9157,
+   "col": 4005,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P045",
+   "lon": 69.817803,
+   "lat": 41.548892,
+   "row": 8998,
+   "col": 2820,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P046",
+   "lon": 69.97076,
+   "lat": 41.506269,
+   "row": 9458,
+   "col": 4101,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P047",
+   "lon": 70.080681,
+   "lat": 41.566447,
+   "row": 8779,
+   "col": 5010,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P048",
+   "lon": 69.969403,
+   "lat": 41.599955,
+   "row": 8418,
+   "col": 4078,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P049",
+   "lon": 70.015375,
+   "lat": 41.554883,
+   "row": 8914,
+   "col": 4467,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P050",
+   "lon": 70.039251,
+   "lat": 41.615558,
+   "row": 8238,
+   "col": 4658,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P051",
+   "lon": 69.974032,
+   "lat": 41.500746,
+   "row": 9519,
+   "col": 4129,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P052",
+   "lon": 69.64169,
+   "lat": 41.490741,
+   "row": 9656,
+   "col": 1356,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P053",
+   "lon": 69.969169,
+   "lat": 41.600317,
+   "row": 8414,
+   "col": 4076,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P054",
+   "lon": 70.06355,
+   "lat": 41.553006,
+   "row": 8930,
+   "col": 4869,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P055",
+   "lon": 69.945629,
+   "lat": 41.491976,
+   "row": 9619,
+   "col": 3893,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P056",
+   "lon": 70.02811,
+   "lat": 41.586655,
+   "row": 8560,
+   "col": 4569,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P057",
+   "lon": 69.97389,
+   "lat": 41.499216,
+   "row": 9536,
+   "col": 4128,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P058",
+   "lon": 69.992915,
+   "lat": 41.583812,
+   "row": 8595,
+   "col": 4276,
+   "stratum": "predicted_no_loss",
+   "pred_threshold": false
+  },
+  {
+   "id": "P059",
+   "lon": 69.639299,
+   "lat": 41.491205,
+   "row": 9651,
+   "col": 1336,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  },
+  {
+   "id": "P060",
+   "lon": 69.641089,
+   "lat": 41.490564,
+   "row": 9658,
+   "col": 1351,
+   "stratum": "predicted_loss",
+   "pred_threshold": true
+  }
+ ],
+ "labelled_by": null,
+ "note": "not labelled; July-August composites"
+}
