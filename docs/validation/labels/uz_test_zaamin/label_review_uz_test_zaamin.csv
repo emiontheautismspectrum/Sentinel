@@ -1,0 +1,35 @@
+point_id,emi,final,reason
+P001,loss,no_loss,"centre pixel is the same yellow-green on both dates, no shift to magenta"
+P003,loss,no_loss,centre pixel sits on the forest/bare-soil edge and looks the same on both dates
+P004,unsure,no_loss,unsure resolved: no change between dates
+P016,unsure,no_loss,unsure resolved: no change between dates
+P017,loss,no_loss,"grey-green on both dates, no change"
+P018,unsure,no_loss,unsure resolved: no change between dates
+P022,unsure,no_loss,unsure resolved: no change between dates
+P023,unsure,no_loss,unsure resolved: no change between dates
+P032,unsure,no_loss,unsure resolved: no change between dates
+P033,unsure,no_loss,unsure resolved: no change between dates
+P038,unsure,no_loss,unsure resolved: no change between dates
+P040,unsure,no_loss,unsure resolved: no change between dates
+P041,unsure,no_loss,unsure resolved: no change between dates
+P044,unsure,no_loss,unsure resolved: no change between dates
+P045,unsure,no_loss,unsure resolved: no change between dates
+P047,unsure,no_loss,unsure resolved: no change between dates
+P051,unsure,no_loss,unsure resolved: no change between dates
+P052,unsure,no_loss,unsure resolved: no change between dates
+P054,unsure,no_loss,unsure resolved: no change between dates
+P057,unsure,no_loss,unsure resolved: no change between dates
+P068,unsure,no_loss,unsure resolved: no change between dates
+P071,unsure,loss,"unsure resolved: forest before, magenta after"
+P072,,loss,was empty; forest before and magenta after (2022 burn area)
+P077,unsure,no_loss,unsure resolved: no change between dates
+P081,unsure,no_loss,unsure resolved: no change between dates
+P083,unsure,loss,"unsure resolved: forest before, magenta after"
+P086,unsure,loss,"unsure resolved: forest before, magenta after"
+P088,unsure,no_loss,unsure resolved: no change between dates
+P089,unsure,no_loss,unsure resolved: no change between dates
+P091,unsure,loss,"unsure resolved: forest before, magenta after"
+P092,unsure,loss,"unsure resolved: forest before, magenta after"
+P095,unsure,loss,"unsure resolved: forest before, magenta after"
+P096,unsure,loss,"unsure resolved: forest before, magenta after"
+P099,loss,unsure,"dark before; after, the centre is dark green next to magenta: ambiguous"
