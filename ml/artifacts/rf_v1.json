@@ -865,5 +865,6 @@
   "numpy": "2.4.6",
   "pandas": "3.1.2",
   "joblib": "1.6.0"
- }
+ },
+ "model_sha256": "1feb3fa79283e2b7d032e4d56bdc56f853619f2179f6b79251c34a9ad4ed403b"
 }

@@ -79,7 +79,11 @@ def _label_span(checks: list[dict]) -> str:
     names = [c["label"].rsplit("/", 1)[-1] for c in checks]
     pairs = sorted({n.rsplit("_", 2)[-2] for n in names})
     ids = sorted(n.rsplit("_", 3)[-3] for n in names)
-    return f"pair {', '.join(pairs)}, tiles {ids[0]}..{ids[-1]}, not among the evaluated tiles"
+    man = _load(config.UKR_DIR / "manifest_test.json")
+    used = {t["label"].rsplit("/", 1)[-1] for t in man["tiles"]} if man else set()
+    k = sum(n in used for n in names)
+    where = "not among the evaluated tiles" if man and not k else f"{k} of them among the evaluated tiles"
+    return f"pair {', '.join(pairs)}, tiles {ids[0]}..{ids[-1]}, {where}"
 
 
 def section_data(rf_meta: dict | None) -> str:
@@ -175,7 +179,7 @@ def section_l3(rf_meta: dict | None) -> tuple[str, bool | None]:
     import hashlib
 
     test_man = config.UKR_DIR / "manifest_test.json"
-    if (ev.get("model_sha256") != _rf_sha(config.RF_VERSION) or not test_man.exists()
+    if (_stale(ev.get("model_sha256")) or not test_man.exists()
             or ev.get("tile_manifest_sha256") != hashlib.sha256(test_man.read_bytes()).hexdigest()):
         return "\n".join(out + ["Stale: `eval_l3.json` belongs to another model file or test manifest; re-run "
                                 "`python -m training.evaluate_ukraine`."]), None
@@ -201,7 +205,7 @@ def l2_results(rf_version: str) -> dict[str, list[tuple[str, dict]]]:
             met = _load(config.RESULTS_DIR / run_id(aoi.stem, m) / "metrics.json")
             if met and met.get("confusion_matrix") and "tolerant" in met:
                 if m == "rf" and (met["model"]["version"] != rf_version or
-                                  met["model"].get("params", {}).get("model_sha256") != _rf_sha(rf_version)):
+                                  _stale(met["model"].get("params", {}).get("model_sha256"), rf_version)):
                     continue  # a run of another or an older (retrained) model
                 one = {"strict": {"confusion_matrix": met["confusion_matrix"],
                                   **{k: met[k] for k in ("precision", "recall", "f1", "iou")}},
@@ -212,10 +216,22 @@ def l2_results(rf_version: str) -> dict[str, list[tuple[str, dict]]]:
 
 
 def _rf_sha(rf_version: str) -> str | None:
+    """Fingerprint of the current RF model: from its tracked card (written at training
+    time), else from the local joblib; None if neither says (then nothing can be checked)."""
     from pipeline.models.rf import artifact_paths, model_sha256
 
-    path = artifact_paths(rf_version)[0]
-    return model_sha256(path) if path.exists() else None
+    model_path, card_path = artifact_paths(rf_version)
+    card = _load(card_path)
+    if card and card.get("model_sha256"):
+        return card["model_sha256"]
+    return model_sha256(model_path) if model_path.exists() else None
+
+
+def _stale(stored: str | None, rf_version: str = config.RF_VERSION) -> bool:
+    """A result is stale if it was made with another RF file than the current one.
+    Unknown current fingerprint: cannot check, so not stale."""
+    current = _rf_sha(rf_version)
+    return current is not None and stored != current
 
 
 def _mean(vals: list) -> float | None:
@@ -293,12 +309,12 @@ def section_l1() -> tuple[str, bool | None]:
     for aoi, (before, after) in config.LEVEL1_AOIS.items():
         d = config.LABEL_SHEET_DIR / aoi
         pts, ref = _load(d / f"points_{aoi}.json"), _load(d / f"reference_{aoi}.json")
-        if pts and pts.get("rf_model_sha256") != _rf_sha(config.RF_VERSION):
+        if pts and _stale(pts.get("rf_model_sha256")):
             pending.append(f"`{aoi}`: the sheet was drawn with another RF model file; regenerate it "
                            "(`ml/tools/make_label_sheet.py`) before labelling")
             continue
-        if ref is not None and (ref.get("sheet_id"), ref.get("rf_model_sha256")) != (pts.get("sheet_id"),
-                                                                                    pts.get("rf_model_sha256")):
+        if ref is not None and (pts is None or (ref.get("sheet_id"), ref.get("rf_model_sha256"))
+                                != (pts.get("sheet_id"), pts.get("rf_model_sha256"))):
             pending.append(f"`{aoi}`: `reference_{aoi}.json` belongs to another version of the sheet; re-run "
                            "`python -m validation.reference_points`")
             continue
@@ -333,7 +349,7 @@ def section_l1() -> tuple[str, bool | None]:
     for aoi in config.LEVEL1_AOIS:
         for m in MODELS:
             met = _load(config.RESULTS_DIR / run_id(aoi, m) / "metrics.json")
-            if m == "rf" and met and met["model"].get("params", {}).get("model_sha256") != _rf_sha(config.RF_VERSION):
+            if m == "rf" and met and _stale(met["model"].get("params", {}).get("model_sha256")):
                 continue  # a run of an older (retrained) model
             if met and met.get("confusion_matrix") and "tolerant" in met:
                 one = sum_counts([{"strict": {"confusion_matrix": met["confusion_matrix"],

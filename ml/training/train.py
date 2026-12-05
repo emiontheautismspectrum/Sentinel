@@ -29,7 +29,7 @@ import pandas as pd
 from pipeline import config
 from pipeline.errors import PipelineError
 from pipeline.features import FEATURE_NAMES, FEATURE_SET, check_feature_names
-from pipeline.models.rf import artifact_paths, predict_proba
+from pipeline.models.rf import artifact_paths, model_sha256, predict_proba
 from pipeline.validation import scores
 
 from .leakage import LeakageError
@@ -114,6 +114,8 @@ def train(data_dir: Path = config.TRAINING_DIR, artifacts_dir: Path = config.ART
         "val_curve": curve,
         "feature_importances": [{"feature": f, "importance": round(float(v), 5)} for f, v in imp],
         "fit_seconds": round(fit_s, 1),
+        # Lets a clone without the (untracked) joblib tell fresh results from stale ones.
+        "model_sha256": model_sha256(model_path),
         "libraries": versions(),
     }
     meta_path.write_text(json.dumps(meta, indent=1), encoding="utf-8")

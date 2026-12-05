@@ -142,3 +142,34 @@ def test_leakage_guards(tmp_path):
     with pytest.raises(leakage.LeakageError, match="manifest_test.json is missing"):
         leakage.assert_split_clean("train", [tr], tmp_path)
     assert {"uz_test_zaamin.geojson", "uz_demo_namangan.geojson"} <= set(leakage.holdout_aois())
+
+
+def test_card_fingerprint_guards_the_model_file(tmp_path, rng, monkeypatch):
+    _tiny_pixels(tmp_path, rng, n=500)
+    params = {"n_estimators": 3, "max_depth": 3, "class_weight": "balanced", "n_jobs": 1}
+    meta = train.train(data_dir=tmp_path, artifacts_dir=tmp_path / "art", version="rf_s", rf_params=params)
+    model_path = tmp_path / "art" / "rf_s.joblib"
+    assert meta["model_sha256"] == rfmod.model_sha256(model_path)
+    rfmod.load_model("rf_s", tmp_path / "art")  # the matching pair loads
+
+    # The report reads the fingerprint from the tracked card, so a clone without the
+    # joblib still tells fresh results from stale ones; with neither it cannot check.
+    from training import report
+
+    monkeypatch.setattr(report.config, "ARTIFACTS_DIR", tmp_path / "art")
+    monkeypatch.setattr(rfmod.config, "ARTIFACTS_DIR", tmp_path / "art")
+    monkeypatch.setattr(rfmod, "artifact_paths", lambda v, d=tmp_path / "art": (d / f"{v}.joblib", d / f"{v}.json"))
+    model_path.rename(tmp_path / "moved.joblib")
+    assert report._rf_sha("rf_s") == meta["model_sha256"]
+    assert not report._stale(meta["model_sha256"], "rf_s")
+    assert report._stale("0" * 64, "rf_s")
+    (tmp_path / "art" / "rf_s.json").unlink()
+    assert report._rf_sha("rf_s") is None and not report._stale("0" * 64, "rf_s")
+
+    # A joblib that is not the one the card describes is refused.
+    train.train(data_dir=tmp_path, artifacts_dir=tmp_path / "art", version="rf_s", rf_params=params)
+    card = json.loads((tmp_path / "art" / "rf_s.json").read_text(encoding="utf-8"))
+    card["model_sha256"] = "0" * 64
+    (tmp_path / "art" / "rf_s.json").write_text(json.dumps(card), encoding="utf-8")
+    with pytest.raises(PipelineError, match="SHA-256 differs"):
+        rfmod.load_model("rf_s", tmp_path / "art")

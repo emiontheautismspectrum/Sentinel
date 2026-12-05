@@ -64,6 +64,9 @@ def load_model(version: str = config.RF_VERSION, artifacts_dir: Path = config.AR
     check_feature_names(meta.get("features", []), meta_path.name)
     import joblib  # lazy: only the rf path needs scikit-learn
 
+    if meta.get("model_sha256") and model_sha256(model_path) != meta["model_sha256"]:
+        raise PipelineError(f"{model_path.name} is not the model its card {meta_path.name} describes "
+                            "(SHA-256 differs); retrain or restore the matching pair.")
     est = joblib.load(model_path)
     n_in = getattr(est, "n_features_in_", None)
     if n_in != len(meta["features"]):
