@@ -266,6 +266,20 @@ def dry_run(args, district: str) -> dict:
 
 
 # --------------------------------------------------------------------------- full run
+def _code_version() -> dict:
+    """Commit of the checkout and whether ml/pipeline has uncommitted changes (None when git is not available)."""
+    import subprocess
+
+    def git(*a):
+        return subprocess.run(["git", "-C", str(config.ML_DIR.parent), *a], capture_output=True, text=True,
+                              check=True, timeout=60).stdout.strip()
+
+    try:
+        return {"commit": git("rev-parse", "HEAD"), "pipeline_dirty": bool(git("status", "--porcelain", "--", "ml/pipeline"))}
+    except (OSError, subprocess.SubprocessError):
+        return {"commit": None, "pipeline_dirty": None}
+
+
 def _series_key(args, comps, prep) -> dict:
     """Everything the cached pair masks depend on: parameters, area/grid and the exact composites
     (cache folder, which encodes area, collection, SCL classes, cloud limit, backend and cube version,
@@ -283,6 +297,7 @@ def _series_key(args, comps, prep) -> dict:
             "area_key": prep.area.key(), "grid": [prep.area.grid.width, prep.area.grid.height],
             "connectivity": config.PATCH_CONNECTIVITY, "domain_buffer_m": config.C4_DOMAIN_BUFFER_M,
             "domain_cell_m": config.C4_DOMAIN_CELL_M, "dndvi_normalise": config.C4_DNDVI_NORMALISE,
+            "background_bin": config.C4_BACKGROUND_BIN,
             "forest_mask": {"union_before_2021": config.C4_MASK_UNION_BEFORE_2021, "filter": config.C4_FOREST_FILTER,
                             "min_patch_ha": config.C4_FOREST_MIN_PATCH_HA, "connectivity": config.C4_FOREST_CONNECTIVITY,
                             "farm_dist_m": config.C4_FOREST_FARM_DIST_M,
@@ -343,6 +358,7 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
     from .result import build_result, shape_errors
 
     t_start = time.perf_counter()
+    code = _code_version()  # at the start: the code this run loaded
     timings = {}
     out = config.C4_RESULTS_DIR / out_name
     old = out / "series_meta.json"
@@ -537,7 +553,8 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
         "undated_pixels": int((lossyear == config.C4_LOSSYEAR_UNDATED).sum()),
         "undated_ha": round(float((lossyear == config.C4_LOSSYEAR_UNDATED).sum()) * px_ha, 2),
         "polygons_dated_layer": len(dated["features"]), "polygons_period_layer": len(long_fc["features"]),
-        "warnings": warnings, "finished_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "warnings": warnings, "code": code,
+        "finished_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     (out / "run.json").write_text(json.dumps(run_meta, indent=1), encoding="utf-8")
     log.info("%s: %d dated polygons, %d in %d-%d, undated %.2f ha; %.1f min; openEO credits this run %s "
