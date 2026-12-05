@@ -252,7 +252,24 @@ Note on `ca_kazakhstan_1`: the Hansen 2023 loss (436 ha in the domain) is not vi
 
 ### Level 1: Uzbekistan, manually labelled reference points
 
-- `uz_test_zaamin` (2021-06-01/2021-08-31 vs 2022-06-01/2022-08-31): sheet with 100 points generated ({'predicted_loss': 50, 'predicted_no_loss': 50}), labels pending
+| AOI | Model | Precision [95% CI] | Recall [95% CI] | F1 [95% CI] | Points |
+|---|---|---|---|---|---|
+| `uz_test_zaamin` | threshold | 1.000 [0.926, 1.000] | 1.000 [0.185, 1.000] | 1.000 [1.000, 1.000] | 98 used, 2 unsure, 0 unlabelled |
+| `uz_test_zaamin` | rf | n/a | 0.000 [0.000, 0.074] | 0.000 [0.000, 0.000] | 98 used, 2 unsure, 0 unlabelled |
+| `uz_test_zaamin` | rf - threshold |  |  | -1.000 [-1.000, -1.000] | paired bootstrap |
+
+Design-based estimates with stratum weights (Stehman 2014; Olofsson et al. 2014), strata = union of both models' predicted loss vs the rest of the forest domain. Precision and recall intervals: Wilson score intervals with the effective sample size of the stratified estimate (at most the number of points behind it); F1 interval from a stratified bootstrap; the F1 difference has a paired bootstrap interval, and RF counts as better only when that interval is above 0. Source: `data/label_sheets/<aoi>/reference_<aoi>.json`.
+
+Degenerate intervals (read these with care):
+
+- `uz_test_zaamin` threshold precision: degenerate (estimate 1): Wilson interval with n = 48 points
+- `uz_test_zaamin` threshold recall: degenerate (estimate 1): Wilson interval with n = 48 points; lower end widened from 0.9259 to 0.1854: no reference loss point in predicted_no_loss (50 points, 63,468 pixels); up to the Wilson upper bound of loss there could be missed by the model
+- `uz_test_zaamin` threshold f1: zero width: every resample gives 1
+- `uz_test_zaamin` rf precision: undefined: no point in the denominator
+- `uz_test_zaamin` rf recall: degenerate (estimate 0): Wilson interval with n = 48 points
+- `uz_test_zaamin` rf f1: zero width: every resample gives 0
+- `uz_test_zaamin` rf - threshold F1: zero width: every resample gives -1
+
 - `uz_demo_namangan` (2023-06-01/2023-08-31 vs 2024-06-01/2024-08-31): sheet with 100 points generated ({'predicted_loss': 50, 'predicted_no_loss': 50}), labels pending
 
 For context only (not the Level 1 result): the same runs scored against Hansen, which at these AOIs misses shrub and orchard clearing and is 30 m.
