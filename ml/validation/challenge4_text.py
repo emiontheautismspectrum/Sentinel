@@ -108,6 +108,220 @@ def _patch_section(load) -> str:
     return "\n".join(lines)
 
 
+MASK_AREAS = ("zaamin", "bostanlyk", "uz_demo_namangan", "uz_demo_bostanliq")
+RADIO_AREAS = ("zaamin", "bostanlyk", config.C4_CONTROL_AOI)
+OFFSET_STEP = 0.1  # reflectance step an un-removed -1000 DN BOA offset would cause
+
+
+def _total(rows: list[dict]) -> tuple[float, int] | None:
+    r = next((x for x in rows if x["group"] == "district" and x["year"] == "all" and x["presumed_cause"] == "all"), None)
+    return (float(r["area_ha"]), int(r["polygons"])) if r else None
+
+
+def _summary(run: str) -> list[dict]:
+    files = sorted((R / run).glob("summary_*.csv"))
+    return _csv(files[0]) if files else []
+
+
+def _mask_section(load) -> str:
+    lines = ["### Forest mask: union and forest-context filter (stage 4, rule fixed before the runs)", "",
+             "Rule (`config.C4_MASK_UNION_BEFORE_2021`, `config.C4_FOREST_*`, `pipeline/c4/forest.py`; committed "
+             "before any run with it, values not changed afterwards): pairs that start before 2021 use the union of "
+             "WorldCover 2020 (v100) and 2021 (v200) tree cover, later pairs WorldCover 2021. The two maps come from "
+             "different algorithm versions, so a pixel that is tree in one map only is not evidence of change (ESA "
+             "WorldCover 2021 v200 Product User Manual, https://zenodo.org/records/7254221). A tree pixel then stays "
+             f"only if its 8-connected tree-cover patch is at least {config.C4_FOREST_MIN_PATCH_HA:g} ha and no "
+             f"cropland (40) or built-up (50) pixel of the same year(s) lies within {config.C4_FOREST_FARM_DIST_M:g} m "
+             "(pixel centres). Stage 3 used WorldCover 2020 alone before 2021 and no filter. Numbers from "
+             "`validation.c4_mask_effect` (WorldCover only).", ""]
+    rows = []
+    for a in MASK_AREAS:
+        m = load(R / "mask_effect" / f"{a}.json")
+        if not m:
+            continue
+        for k, lab in (("before_2021", "pairs before 2021"), ("from_2021", "pairs from 2021")):
+            x = m["masks"][k]
+            rows.append([f"`{a}`", lab, f"{x['tree_cover_ha']:.0f}", f"{x['forest_ha']:.0f}", f"{x['kept_percent']}%",
+                         f"{x['removed_small_patch_only_ha']:.0f}", f"{x['removed_near_farm_only_ha']:.0f}",
+                         f"{x['removed_both_ha']:.0f}"])
+    if not rows:
+        return "\n".join(lines + ["Not computed."])
+    lines += [_table(["Area", "Mask", "Tree cover, ha", "Forest after filter, ha", "Kept",
+                      f"Removed: patch < {config.C4_FOREST_MIN_PATCH_HA:g} ha only",
+                      "Removed: near cropland/built-up only", "Removed: both"], rows), "",
+              "`uz_demo_namangan` and `uz_demo_bostanliq` are HOLDOUT AOIs (`ml/aois/HOLDOUT.md`): reported here, "
+              "nothing was tuned on them."]
+    conv = [(a, (load(R / "mask_effect" / f"{a}.json") or {}).get("tree2020_farm2021_ha")) for a in MASK_AREAS]
+    conv = [(a, v) for a, v in conv if v is not None]
+    if conv:
+        lines += ["", "WorldCover 2020 tree cover that WorldCover 2021 maps as cropland or built-up (removed, with 30 m "
+                      "around it, from the mask of pairs before 2021, so such conversion is not searched there): "
+                  + ", ".join(f"`{a}` {v:.0f} ha" for a, v in conv) + ". Part of it is real conversion, part is the "
+                  "difference between the two WorldCover algorithms."]
+    for d in config.C4_DISTRICTS:
+        m = load(R / "mask_effect" / f"{d}.json") or {}
+        s = m.get("stage3_polygons")
+        if s:
+            lines += ["", f"{d.capitalize()}, stage-3 polygons of 2018->2025 ({s['polygons']}, {s['area_ha']} ha): "
+                          f"{s['removed']} ({s['removed_ha']} ha) fall out of the new mask ({s['rule']}). The five "
+                          "largest: " + "; ".join(
+                              f"#{x['id']} {x['area_ha']} ha {x['presumed_cause']}, {x['share_in_new_mask']:.0%} in "
+                              f"the mask, {'removed' if x['removed'] else 'kept'}" for x in s["largest_5"]) + "."]
+    nf_run, wf_run = "stage4_uz_demo_bostanliq_nofilter", "stage4_uz_demo_bostanliq"
+    nf, wf = _total(_summary(nf_run)), _total(_summary(wf_run))
+    if nf and wf:
+        acc = load(R / nf_run / "accuracy_hansen.json") or {}
+        h = {p["pair"]: p["hansen_loss_ha"] for p in acc.get("pairs", []) if p["kind"] == "annual"}
+        lines += ["", f"`uz_demo_bostanliq`, whole annual series 2018-2025 from the cached composites (no new openEO "
+                      f"jobs): without the filter {nf[0]:.2f} ha in {nf[1]} polygons, with it {wf[0]:.2f} ha in {wf[1]} "
+                      "polygons (all years, dated + undated). Hansen loss in the unfiltered domain by annual pair: "
+                      + (", ".join(f"{k} {v:.2f} ha" for k, v in h.items() if v) or "none") + "."]
+    return "\n".join(lines)
+
+
+def _steps(rows: list[dict], band: str) -> dict[int, float]:
+    v = {int(r["year"]): r[band] for r in rows if r.get(band) is not None}
+    return {y: v[y] - v[y - 1] for y in sorted(v) if y - 1 in v}
+
+
+def _bl_set(row: dict) -> set[str]:
+    return {k for k in (row.get("l2a_baselines") or {}) if k not in ("error", "unknown")}
+
+
+def _radiometry_section(load) -> str:
+    lines = ["### Radiometric consistency of the yearly composites", "",
+             "Median over stable forest (tree in WorldCover 2020 and 2021, inside both filtered forest masks and the "
+             "domain, with a clear observation; up to 5000 random pixels per tile) of each cached July-August "
+             "composite (`validation.c4_radiometry`). Last column: Sentinel-2 L2A scenes over the area in July-August "
+             "with cloud cover within the pipeline limit, by processing baseline (CDSE STAC). Every baseline from "
+             "04.00 on (January 2022), also the 05.00 reprocessing of older years (Collection 1), stores reflectance "
+             "with a -1000 DN offset; a backend that did not remove it would add about "
+             f"+{OFFSET_STEP:g} to every band in those years, so B02 over forest would be {OFFSET_STEP:g} or more "
+             "instead of about 0.04. Nothing is rescaled.", ""]
+    level_ok, notes = [], []
+    for a in RADIO_AREAS:
+        r = load(R / "radiometry" / f"{a}.json")
+        if not r:
+            lines += [f"`{a}`: not run.", ""]
+            continue
+        rows = [x for x in r["rows"] if x.get("cached_tiles")]
+        lines += [f"`{a}` (stable forest {r['stable_forest_ha']:.0f} ha):", "",
+                  _table(["Year", "B02", "B04", "B08", "NDVI", "Median clear obs.", "Tiles", "L2A scenes by baseline"],
+                         [[x["year"], _f(x["B02"], 4), _f(x["B04"], 4), _f(x["B08"], 4), _f(x["NDVI"], 3),
+                           _f(x["median_clear_obs"], 0), f"{x['cached_tiles']}/{x['tiles_of_area']}",
+                           ", ".join(f"{k}: {v}" for k, v in (x.get("l2a_baselines") or {}).items()) or "n/a"]
+                          for x in rows]), ""]
+        b02 = [x["B02"] for x in rows if x.get("B02") is not None]
+        if b02:
+            level_ok.append(max(b02) < OFFSET_STEP)
+        d2, dn = _steps(rows, "B02"), _steps(rows, "NDVI")
+        if not d2:
+            continue
+        big = max(d2, key=lambda y: abs(d2[y]))
+        s = [f"`{a}`: B02 {min(b02):.4f}-{max(b02):.4f}; largest year-to-year change {d2[big]:+.4f} "
+             f"(into {big})"]
+        by_year = {int(x["year"]): _bl_set(x) for x in rows}
+        to_04 = [y for y in sorted(by_year) if y - 1 in by_year and by_year[y - 1]
+                 and max(by_year[y - 1]) < "04.00" <= max(by_year[y] or {"00"})]
+        s.append("change of baseline across 04.00 between consecutive years: "
+                 + (", ".join(f"into {y} (B02 {d2.get(y, float('nan')):+.4f})" for y in to_04) if to_04
+                    else "none (all years are 04.00 or later), so no offset step can appear inside the series"))
+        changed = [y for y in sorted(by_year) if y - 1 in by_year and by_year[y] and by_year[y - 1]
+                   and by_year[y] != by_year[y - 1] and y in d2]
+        if changed:
+            s.append("at the other baseline changes: " + ", ".join(
+                f"into {y} B02 {d2[y]:+.4f}, NDVI {dn.get(y, float('nan')):+.3f}" for y in changed))
+        lines += ["; ".join(s) + ".", ""]
+        notes.append(max(abs(v) for v in d2.values()))
+    if level_ok:
+        lines.append("Conclusion: " + (
+            f"B02 over stable forest stays below {OFFSET_STEP:g} in every year and area, so the BOA offset is removed "
+            "in every year (an un-removed offset would put every year at about 0.14). Year-to-year changes reach "
+            f"{max(notes):.4f} in B02; reflectances are not rescaled because the cause (haze or dust, drought, sun and "
+            "view geometry, processing baseline) was not identified. They shift the dNDVI of whole annual pairs; "
+            "the background normalisation (next section) subtracts that shift per pair."
+            if all(level_ok) else
+            f"B02 over stable forest reaches {OFFSET_STEP:g} or more in some year: an un-removed BOA offset is "
+            "possible and must be checked before the annual series is used."))
+    return "\n".join(lines)
+
+
+def _year_rows(summ: list[dict]) -> dict[str, tuple[float, int]]:
+    return {r["year"]: (float(r["area_ha"]), int(r["polygons"])) for r in summ
+            if r["group"] == "district" and r["presumed_cause"] == "all"}
+
+
+def _prf(m: dict) -> str:
+    return "/".join(_f(m.get(k), 2) for k in ("precision", "recall", "f1"))
+
+
+def _norm_section(load) -> str:
+    lines = ["### Background normalisation of dNDVI (stage 4, pre-declared)", "",
+             "Rule (`config.C4_DNDVI_NORMALISE`, committed before any run with it; motivated by the region-wide drop "
+             "of stable-forest NDVI in 2021 and 2025, not by labels): per pair, the median dNDVI of stable forest "
+             "(filtered forest mask, domain, NDVI valid in both years, minus the pixels the threshold flags on the "
+             f"raw dNDVI) is subtracted; the threshold ({config.DNDVI_THRESHOLD:g}) and minimum patch "
+             f"({config.C4_MIN_PATCH_HA:g} ha) are unchanged. Raw = the same run with `--raw-dndvi`. Hansen with "
+             "+-1 year: the reference window of each pair (Hansen years Y-1..Y for July-August Y-1 vs Y) widened by "
+             "one calendar year on each side, because our year runs from summer to summer.", ""]
+    for name, raw_name, kind in [(d, f"{d}_rawdndvi", "district") for d in config.C4_DISTRICTS] + \
+            [(f"stage4_{config.C4_CONTROL_AOI}", f"stage4_{config.C4_CONTROL_AOI}_rawdndvi", "control")]:
+        rn, rr = load(R / name / "run.json"), load(R / raw_name / "run.json")
+        if not (rn and rr and rn.get("dndvi_normalise") and rr.get("dndvi_normalise") is False):
+            lines += [f"`{name}`: raw / normalised runs not both available.", ""]
+            continue
+        yn, yr = _year_rows(_summary(name)), _year_rows(_summary(raw_name))
+        bgr = rn.get("dndvi_background") or {}
+        rows = []
+        for y in [k for k in yr if k not in ("all",)] + [k for k in yn if k not in yr and k != "all"] + ["all"]:
+            a, b = yr.get(y, (0.0, 0)), yn.get(y, (0.0, 0))
+            pair = next((k for k in bgr if k.endswith(f"_{y}") and k.startswith(str(int(y) - 1))), None) \
+                if y.isdigit() else None
+            m = (bgr.get(pair) or {}).get("median_dndvi") if pair else None
+            rows.append([y, _f(m, 4) if m is not None else "", f"{a[0]:.2f} ({a[1]})", f"{b[0]:.2f} ({b[1]})"])
+        tot_r, tot_n = yr.get("all", (0.0, 0))[0], yn.get("all", (0.0, 0))[0]
+        share = lambda ys, tot: (sum(ys.get(str(y), (0.0, 0))[0] for y in (2021, 2025)) / tot  # noqa: E731
+                                 if tot else None)
+        sr, sn = share(yr, tot_r), share(yn, tot_n)
+        title = f"`{name}`" + (" (control AOI: no Hansen loss 2001-2025, so everything mapped is a false positive)"
+                               if kind == "control" else "")
+        lines += [title + ":", "",
+                  _table(["Year", "Background dNDVI subtracted", "Raw: ha (polygons)", "Normalised: ha (polygons)"],
+                         rows), "",
+                  f"Share of all mapped loss in 2021 + 2025: raw {_f(sr, 2) if sr is not None else 'n/a'}, "
+                  f"normalised {_f(sn, 2) if sn is not None else 'n/a'}."
+                  + (f" False-positive area: raw {tot_r:.2f} ha, normalised {tot_n:.2f} ha." if kind == "control"
+                     else ""), ""]
+        an, ar = load(R / name / "accuracy_hansen.json"), load(R / raw_name / "accuracy_hansen.json")
+        if an and ar and all("year_tolerance_1" in p for p in an["pairs"] + ar["pairs"]):
+            pr = {p["pair"]: p for p in ar["pairs"]}
+            hrows = []
+            for p in an["pairs"]:
+                q = pr.get(p["pair"])
+                if not q:
+                    continue
+                e, ey = p, p["year_tolerance_1"]
+                qe, qy = q, q["year_tolerance_1"]
+                hrows.append([p["pair"], f"{p['hansen_loss_ha']} / {ey['hansen_loss_ha']}",
+                              f"{_prf(qe['strict'])} -> {_prf(e['strict'])}",
+                              f"{_prf(qe['tolerant'])} -> {_prf(e['tolerant'])}",
+                              f"{_prf(qy['strict'])} -> {_prf(ey['strict'])}",
+                              f"{_prf(qy['tolerant'])} -> {_prf(ey['tolerant'])}"])
+            lines += ["Hansen per pair, P/R/F1 raw -> normalised (each on its own filtered forest mask):", "",
+                      _table(["Pair", "Hansen loss, ha (exact / +-1 year)", "Exact strict", "Exact 30 m",
+                              "+-1 year strict", "+-1 year 30 m"], hrows), ""]
+    return "\n".join(lines)
+
+
+def _credits_table(run: dict) -> str:
+    rows = []
+    for y, js in sorted(run["openeo"]["per_year"].items()):
+        walls = [j["wall_s"] for j in js if j.get("wall_s")]
+        rows.append([y, len(js), f"{sum(walls) / 60:.1f}" if walls else "n/a",
+                     sum(j["credits"] or 0 for j in js)])
+    return _table(["Composite year", "openEO jobs", "Job wall time, min (sum)", "Credits"], rows)
+
+
 def _rate(job: dict) -> str:
     try:
         return f"{job['wall_s'] / job['input_mp']:.2f}"
@@ -147,10 +361,15 @@ def _district_section(load, d: str) -> str:
     if not run:
         lines.append("No district run (the dry-run estimate is over the 60 min limit and no run was started).")
         return "\n".join(lines)
+    key = (load(R / d / "series_meta.json") or {}).get("key") or {}
+    s4 = key.get("forest_mask") is not None
+    lines.append(f"Run finished {run.get('finished_utc', 'n/a')}: " + (
+        "stage 4 (WorldCover 2020 + 2021 union before 2021, forest-context filter, construction signal)."
+        if s4 else "stage 3 (WorldCover 2020 before 2021, 2021 later, no forest-context filter).") + " ")
     t = run["timings"]
     walls = [j["wall_s"] for js in run["openeo"]["per_year"].values() for j in js if j.get("wall_s")]
     wall_txt = f"{min(walls) / 60:.1f}-{max(walls) / 60:.1f} min per job" if walls else "n/a"
-    lines.append(f"Run: pairs = {run['pairs']}, min patch {run['min_patch_ha']} ha, {run['openeo']['jobs']} openEO "
+    lines[-1] += (f"Run: pairs = {run['pairs']}, min patch {run['min_patch_ha']} ha, {run['openeo']['jobs']} openEO "
                  f"jobs incl. the dry-run calibration tile ({wall_txt}, two at a time), {run['openeo']['credits']} credits; local processing of the last "
                  f"(re)run {(t['total_s'] - t.get('composites_s', 0)) / 60:.1f} min. "
                  + ("Only the 2018->2025 pair was run (the annual series is over the time limit), so no loss is "
@@ -165,21 +384,50 @@ def _district_section(load, d: str) -> str:
                           "Forest without clear obs."],
                          [[y, _f(pl[y]["B02"]), _f(pl[y]["B08"]), _f(co.get(y, {}).get("mean_clear_obs"), 1),
                            _f(co.get(y, {}).get("share_without_clear_obs"), 4)] for y in sorted(pl)])]
+    lines += ["", "openEO jobs behind the composites (all runs, including any dry-run calibration job):", "",
+              _credits_table(run)]
     summ = _csv(R / d / f"summary_{d}.csv")
     years = [r["year"] for r in summ if r["group"] == "district" and r["presumed_cause"] == "all"]
+    rad = load(R / "radiometry" / f"{d}.json") or {}
+    dndvi = _steps([x for x in rad.get("rows", []) if x.get("cached_tiles")], "NDVI")
     rows = []
     for y in years:
         cells = []
         for c in ("fire", "logging", "degradation", "all"):
             r = next((x for x in summ if x["group"] == "district" and x["year"] == y and x["presumed_cause"] == c), None)
             cells.append(f"{float(r['area_ha']):.2f} ({r['polygons']})" if r else "n/a")
-        rows.append([y, *cells])
-    lines += ["", "Loss by year and presumed cause, ha (polygons):", "",
-              _table(["Year", "Fire", "Logging", "Degradation", "All"], rows)]
+        rows.append([y, *cells, f"{dndvi[int(y)]:+.3f}" if y.isdigit() and int(y) in dndvi else ""])
+    lines += ["", "Loss by year and presumed cause, ha (polygons); last column: change of the median NDVI of stable "
+                  "forest from the year before (radiometric check above), a district-wide shift that moves every pixel "
+                  "of the pair towards or away from the dNDVI threshold:", "",
+              _table(["Year", "Fire", "Logging", "Degradation", "All", "Stable-forest NDVI change"], rows)]
     pair_rows = [r for r in summ if r["group"].startswith("pair_")]
     if pair_rows:
         lines += ["", "Mandatory pair " + pair_rows[0]["year"] + ": " + "; ".join(
             f"{r['presumed_cause']} {float(r['area_ha']):.2f} ha ({r['polygons']})" for r in pair_rows) + "."]
+    tot, tot_nf = _total(summ), _total(_summary(f"{d}_nofilter"))
+    if tot:
+        lines += ["", f"All mapped loss (every year, dated + undated): {tot[0]:.2f} ha in {tot[1]} polygons"
+                  + (f"; the same run without the forest-context filter (`{d}_nofilter`): {tot_nf[0]:.2f} ha in "
+                     f"{tot_nf[1]} polygons." if tot_nf else ".")]
+    gj = load(R / d / f"loss_{d}.geojson")
+    if gj and any("construction_signal" in f["properties"] for f in gj["features"]):
+        fs = [f["properties"] for f in gj["features"]]
+        cs = [f for f in fs if f.get("construction_signal")]
+        cl = [f for f in cs if f["cause_evidence"].startswith("clearing/construction")]
+        unk = sum(1 for f in fs if f.get("construction_signal") is None)
+        burn = sum(1 for f in cl if (f.get("mean_dnbr") or 0) >= 0.27)
+        conf: dict = {}
+        for f in fs:
+            k = f"{f['presumed_cause']} {f['cause_confidence']}"
+            conf[k] = conf.get(k, 0) + 1
+        lines += ["", f"Construction signal (mean dNDBI >= 0.10 and an OSM road within 200 m): {len(cs)} of {len(fs)} "
+                      f"polygons ({sum(f['area_ha'] for f in cs):.2f} ha); {len(cl)} of them are labelled logging with "
+                      f"\"clearing/construction\" (no FIRMS hotspot), {burn} of these with mean dNBR >= 0.27 (would "
+                      f"be fire without the signal; NDBI and NBR both compare NIR with SWIR, so a burn near a road "
+                      f"can look the same); unknown (NDBI rose but roads not checked, or no NDBI): {unk}. "
+                      "Polygons by presumed cause and confidence: "
+                      + ", ".join(f"{k} {v}" for k, v in sorted(conf.items())) + "."]
     units = sorted({r["unit"] for r in summ if r["group"] == "forest_unit"})
     lines += ["", "Forest units: " + ("; ".join(units) if units else "none")]
     cx = load(R / d / "context_check.json")
@@ -189,8 +437,11 @@ def _district_section(load, d: str) -> str:
                       f"built-up on half or more of a {cx['ring_m']:g} m ring around them (WorldCover 2020); by "
                       "presumed cause: " + (", ".join(f"{k} {v['polygons']} ({v['area_ha']} ha)" for k, v in
                                                      cx["farmland_context_by_cause"].items()) or "none")
-                  + ". These are probably orchards, shelterbelts or trees in villages, not natural forest; the "
-                    "product keeps them because WorldCover maps them as tree cover."]
+                  + ("." if not cx["farmland_context_polygons"] else
+                     ". These are probably orchards, shelterbelts or trees in villages, not natural forest, that "
+                     "the forest-context filter did not remove (the ring is wider than its 30 m)." if s4 else
+                     ". These are probably orchards, shelterbelts or trees in villages, not natural forest; this run "
+                     "has no forest-context filter.")]
     acc = load(R / d / "accuracy_hansen.json")
     if acc:
         rows = []
@@ -199,9 +450,28 @@ def _district_section(load, d: str) -> str:
             rows.append([p["pair"], f"{p['hansen_years'][0]}-{p['hansen_years'][1]}", p["forest_mask"],
                          p["domain_ha"], p["pipeline_loss_ha"], p["hansen_loss_ha"], _f(s["precision"]),
                          _f(s["recall"]), _f(s["f1"]), _f(tl["precision"]), _f(tl["recall"]), _f(tl["f1"])])
-        lines += ["", f"Agreement with Hansen {acc['hansen_version']} (reference, not ground truth):", "",
+        lines += ["", f"Agreement with Hansen {acc['hansen_version']} (reference, not ground truth), each pair on its "
+                      "own forest mask:", "",
                   _table(["Pair", "Hansen years", "Mask", "Domain, ha", "Loss in pair mask, ha", "Loss Hansen, ha",
                           "Strict P", "Strict R", "Strict F1", "30 m P", "30 m R", "30 m F1"], rows)]
+        acc_nf = load(R / f"{d}_nofilter" / "accuracy_hansen.json")
+        if acc_nf and all("common_domain" in p for p in acc["pairs"]):
+            nf = {p["pair"]: p for p in acc_nf["pairs"]}
+            rows = []
+            for p in acc["pairs"]:
+                c, b = p["common_domain"], nf.get(p["pair"])
+                if not b:
+                    continue
+                ba = lambda k, m: f"{_f(b[k][m])} / {_f(c[k][m])}"  # noqa: E731
+                rows.append([p["pair"], c["domain_ha"], c["hansen_loss_ha"], f"{b['pipeline_loss_ha']} / "
+                             f"{c['pipeline_loss_ha']}", ba("strict", "precision"), ba("strict", "recall"),
+                             ba("strict", "f1"), ba("tolerant", "precision"), ba("tolerant", "recall"),
+                             ba("tolerant", "f1")])
+            lines += ["", f"Before / after the forest-context filter: both maps scored against the same Hansen pixels, "
+                          f"on the domain of the run without the filter (`{d}_nofilter`: unfiltered tree cover, "
+                          "decidable). Cells are before / after:", "",
+                      _table(["Pair", "Domain, ha", "Loss Hansen, ha", "Mapped loss, ha", "Strict P", "Strict R",
+                              "Strict F1", "30 m P", "30 m R", "30 m F1"], rows)]
     return "\n".join(lines)
 
 
@@ -229,11 +499,14 @@ def _manual_section(load, zaamin_ref: Path | None) -> str:
                  if m.get("area_kind") == "district" else
                  f"the `{m.get('area')}` AOI (16 km2 inside the Bostanlyk district, run `{m.get('run')}`; the "
                  "district run was not started, see the estimate above)")
+        old = sorted(p_.name for p_ in (config.LABEL_SHEET_DIR / "_superseded").glob("c4_*") if p_.is_dir())
         lines += ["", f"Bostanlyk: a new sheet `{sheets[-1].parent.name}` from {where}: {len(m['points'])} points, "
                       f"strata {m['allocation']}, pair {m['period_before']} vs {m['period_after']}, July-August "
                       f"composites, min patch {m['min_patch_ha']} ha, pair chosen as {m['pair_choice']}. "
                       "**Not labelled yet**; no Bostanlyk precision or recall exists. Open the HTML sheet, label, "
-                      "Export CSV, then run `python -m validation.reference_points`."]
+                      "Export CSV, then run `python -m validation.reference_points`."
+                      + (f" Sheets made from earlier predictions are kept, unlabelled, in `data/label_sheets/_superseded/` "
+                         f"({', '.join(old)}); do not label them." if old else "")]
     else:
         lines += ["", "Bostanlyk: no label sheet yet."]
     return "\n".join(lines)
@@ -263,24 +536,42 @@ LIMITS = """### Limitations (Challenge 4)
 
 - **Presumed cause without field data.** Fire / logging / degradation come from fixed rules on dNBR, dNDVI, shape,
   roads and fire hotspots, written before the results and never checked on the ground or tuned.
-- **Fire hotspots not checked** in these runs (no `FIRMS_MAP_KEY`): fire relies on dNBR alone, so small or
-  low-severity fires are likely labelled degradation or logging.
+- **Fire hotspots not checked** when `FIRMS_MAP_KEY` is not set (see "FIRMS checked" per district): in stage-4
+  runs a fire label without a hotspot has confidence low at most, and clearing/construction without FIRMS is low;
+  small or low-severity fires are likely labelled degradation or logging.
 - **Tree cover outside forest.** WorldCover "tree cover" includes orchards, shelterbelts and trees in villages in
-  the irrigated plains; loss there is mapped like forest loss (see the land-cover context per district).
-- **What the largest polygons are (runs of 2026-12-05).** A look at the RGB layers (40 m) around the five largest
+  the irrigated plains. The stage-4 forest-context filter (patch >= 5 ha, more than 30 m from cropland / built-up) removes
+  most of it, but large orchards and tree belts away from mapped cropland stay, and WorldCover cropland errors
+  inside forest punch holes into the mask (see the land-cover context per district).
+- **The filter also removes real forest.** Forest edges within 30 m of cropland or built-up, and stands smaller than
+  5 ha, are no longer searched: clearing that starts at a field edge or in a small stand is missed. Because the
+  farm classes of both WorldCover years are used, forest that WorldCover 2021 already maps as fields or buildings
+  (conversion in 2020-2021, or an algorithm difference) is removed from the 2018-2021 pairs too (see the mask
+  section). The values were fixed before the runs and not tuned; Hansen recall before / after the filter shows
+  what it costs.
+- **Construction signal and burns.** NDBI = (B11 - B08) / (B11 + B08) is the negative of NDMI and, like NBR, compares
+  near and short-wave infrared, so a burn also raises NDBI. Without FIRMS, a burn within 200 m of any OSM highway
+  (tracks and paths included) becomes "clearing/construction" (confidence low); the district sections count how
+  many such polygons have a burn-level dNBR.
+- **What the largest polygons were (stage-3 runs of 2026-12-05, before the filter).** A look at the RGB layers (40 m) around the five largest
   polygons of each district, not a validation sample and not counted anywhere: in Bostanlyk two are tree rows in
   a river valley next to fields, two are inside towns and one is a site with new buildings in the mountains; in
   Zaamin three are on dark (shaded) mountain slopes in the national park (labelled degradation, low confidence;
   real thinning, drought or illumination cannot be told apart at this scale) and two are trees in villages. Most
   mapped loss is therefore tree loss, but much of it is not loss of forest stands, and the agreement with Hansen
   (trees > 5 m) is low, especially in Bostanlyk.
-- **Fire rule and construction.** dNBR rises whenever vegetation gives way to bare soil or buildings, so trees
-  replaced by construction can be labelled fire (three of the five largest Bostanlyk polygons). The rule was fixed
-  before the runs and is not changed here; FIRMS hotspots would help to confirm real fires.
-- **Brighter 2025 composite.** Median B02 over tree cover is higher in 2025 than in 2018 in every area run (see the
-  plausibility tables; about +0.01). Whether this is atmosphere (dust, haze) or processing (2018 = Collection 1
-  reprocessing, 2025 = current processing) was not determined; it can push dark forest pixels over the dNDVI
-  threshold in the 2018->2025 pair.
+- **Fire rule and construction.** dNBR rises whenever vegetation gives way to bare soil or buildings, so in stage
+  3 trees replaced by construction were labelled fire (three of the five largest Bostanlyk polygons). Stage 4 adds
+  the construction signal (NDBI up by >= 0.10 and a road within 200 m -> logging, "clearing/construction"), fixed
+  before the runs. It misses construction far from mapped OSM roads and can call a burned slope next to a road
+  clearing when FIRMS is not available.
+- **Year-to-year shifts of the whole composite.** Median B02 and NDVI of stable forest change from year to year
+  (radiometric tables; NDVI column of the year tables), and the BOA offset is not the cause (see the conclusion
+  there); haze or dust, drought, sun and view geometry and the number of clear observations were not separated.
+  Reflectances are not rescaled; instead the per-pair background normalisation subtracts the median dNDVI of stable
+  forest (section above; compare raw and normalised). It removes one number per pair for the whole area: shifts that
+  differ between elevations, slopes or forest types stay, and a real decline of the whole forest (for example a
+  drought die-off everywhere) is removed as well. dNBR and dNDBI (cause rules) are not normalised.
 - **Archa (open juniper) under-detection.** Loss is only searched inside WorldCover tree cover; global masks miss
   much open juniper woodland (see the check above), so loss there is missed.
 - **Terrain shadows** on steep north-facing slopes are not corrected (no DEM illumination mask); different sun
@@ -288,8 +579,8 @@ LIMITS = """### Limitations (Challenge 4)
 - **2018 data**: Sentinel-2 L2A Collection 1 (processing baseline 05.00) from CDSE, no fallback was needed.
 - **Hansen is an imperfect reference**: 30 m, trees taller than 5 m, annual, partly missing open woodland; agreement
   with it is not accuracy, and Hansen maps little loss here, so its precision / recall are unstable.
-- **Mask switch at 2021.** Pairs before 2021 use WorldCover 2020, later ones 2021; the 2021 map holds more tree
-  cover (different algorithm), so later pairs search a larger area.
+- **Mask switch at 2021.** Pairs before 2021 use the union of WorldCover 2020 and 2021, later ones 2021 alone; the
+  two masks differ in area (mask table above), so loss per year is not on a constant area.
 - **Backend composites.** The per-scene offset checks of `pipeline.run` cannot run; only the plausibility of
   each yearly composite over tree cover is checked.
 - **No month.** One composite per year dates loss to a year (between two summers), not a month.
@@ -301,7 +592,7 @@ def render_section(load, zaamin_ref: Path | None = None) -> str:
     parts = ["Generated from `data/results/challenge4/` by `python -m validation.challenge4 report`. Brief: Zaamin "
              "and Bostanlyk districts, forest loss 2018-2025, July-August composites, loss year and presumed cause; "
              "accuracy against Hansen GFC and manual points with precision, recall and F1 (no plain accuracy).",
-             _patch_section(load)]
+             _patch_section(load), _mask_section(load), _radiometry_section(load), _norm_section(load)]
     for d in config.C4_DISTRICTS:
         parts.append(_district_section(load, d))
     parts.append(_manual_section(load, zaamin_ref))

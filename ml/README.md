@@ -189,12 +189,19 @@ The official brief (Challenge 4): Zaamin district (Jizzakh) and Bostanlyk distri
 
 ```powershell
 python -m pipeline.challenge --district zaamin --dry-run            # estimate time + openEO credits first
+python -m pipeline.challenge --district zaamin --allow-long --fetch-only   # only download the composites
 python -m pipeline.challenge --district zaamin --pairs period       # mandatory 2018->2025 pair only
 python -m pipeline.challenge --district zaamin --years 2018-2025    # annual pairs + 2018->2025
 python -m validation.challenge4 hansen --district zaamin            # accuracy vs Hansen GFC
 python -m validation.challenge4 label-sheet --district bostanlyk    # blank sheet for manual labels
 python -m validation.c4_archa --district all                        # Dynamic World vs WorldCover check
 python -m validation.c4_context --run zaamin                         # land cover around each loss polygon
+python -m validation.c4_mask_effect --district all                   # what the forest-context filter removes
+python -m validation.c4_radiometry --district all                    # yearly composite medians over stable forest
+python -m pipeline.challenge --district zaamin --no-forest-filter --out-name zaamin_nofilter   # comparison run
+python -m pipeline.challenge --district zaamin --raw-dndvi --out-name zaamin_rawdndvi   # without normalisation
+python -m validation.challenge4 hansen --run zaamin_nofilter --district zaamin            # the comparison run
+python -m validation.challenge4 hansen --district zaamin --common-with zaamin_nofilter   # before/after, same domain
 python -m validation.challenge4 report                              # "Challenge 4" section of docs/validation.md
 ```
 
@@ -211,10 +218,25 @@ the command never prompts and uses client credentials or the stored refresh toke
 - Minimum patch: run `uz_control_ugam` (no Hansen loss 2001-2025) through the whole
   product at 0.1 ha; if the area it maps as loss is under 1 ha, the default is
   0.1 ha, otherwise 0.5 ha (`C4_MIN_PATCH_*`). Result in `docs/validation.md`.
-- Forest mask of a pair: ESA WorldCover **2020** (v100) for pairs that start before
-  2021, WorldCover 2021 (v200) otherwise (`config.baseline_mask_year`). WorldCover 2021
-  misses forest cleared in 2018-2020. The two maps come from different algorithm
-  versions, so their difference is mostly not real change.
+- Forest mask of a pair (stage 4, `config.baseline_mask_years`, `pipeline/c4/forest.py`):
+  pairs that start before 2021 use the **union** of ESA WorldCover 2020 (v100) and 2021
+  (v200) tree cover; later pairs WorldCover 2021. The two maps come from different
+  algorithm versions, so pixels in one map only are not evidence of change (ESA
+  WorldCover 2021 v200 user manual; https://zenodo.org/records/7254221). Stage 3 used
+  WorldCover 2020 alone before 2021.
+- **Background normalisation of dNDVI** (stage 4, pre-declared, `config.C4_DNDVI_NORMALISE`):
+  per pair, the median dNDVI of stable forest (forest mask, domain, valid in both years,
+  minus the pixels the threshold flags on the raw dNDVI) is subtracted before the
+  unchanged -0.20 threshold and 0.5 ha minimum. It removes region-wide shifts such as
+  the 2021 and 2025 drop of forest NDVI (haze, drought, illumination); a real clearing
+  stays far below the background. Polygon `mean_dndvi` is then the relative value;
+  `run.json` / result `params.dndvi_background` give the subtracted median per pair.
+  `--raw-dndvi` (with `--out-name`) runs without it, for comparison.
+- **Forest-context filter** (fixed before any run with it): a tree pixel stays only if
+  its 8-connected tree-cover patch is at least **5 ha** and no WorldCover cropland (40)
+  or built-up (50) pixel of the same year(s) lies within **30 m**. It removes tree rows
+  along fields, trees in villages and towns, and small orchards. `--no-forest-filter`
+  (with `--out-name`) runs without it, for comparison.
 
 **Study areas.** `ml/aois/districts/{zaamin,bostanlyk}.geojson` from geoBoundaries
 (UZB ADM2, CC BY 3.0 IGO; `python ml/tools/fetch_districts.py`, details in
@@ -244,7 +266,11 @@ pixels found only in 2018->2025 are undated. No month: one composite per year.
 result): fire if mean dNBR >= 0.27 or a FIRMS hotspot within 1 km between the two
 composites; logging if not fire, mean dNDVI <= -0.30 and (Polsby-Popper >= 0.4 or an
 OSM road/track within 200 m); otherwise degradation; plus `cause_confidence` and
-`cause_evidence`. FIRMS needs `FIRMS_MAP_KEY` in `ml/.env`
+`cause_evidence`. Stage 4 (written before any stage-4 output): `construction_signal` =
+mean dNDBI (NDBI = (B11 - B08) / (B11 + B08), after - before) >= 0.10 and an OSM road
+within 200 m; with it and no FIRMS hotspot the cause is logging with evidence
+"clearing/construction" (confidence medium, low when FIRMS was not checked), never
+fire; fire is `medium`/`high` only with a FIRMS hotspot, otherwise `low`. FIRMS needs `FIRMS_MAP_KEY` in `ml/.env`
 (https://firms.modaps.eosdis.nasa.gov/api/map_key/); without it, or if FIRMS or
 Overpass fail, the run continues with `firms_checked` / `roads_checked` = false. It is
 a presumption, not a verified cause: no field data.
@@ -253,9 +279,9 @@ a presumption, not a verified cause: no field data.
 
 | File | Content |
 |---|---|
-| `tree_cover_<d>.tif` | uint8, band 1 = baseline forest mask (WorldCover 2020), band 2 = WorldCover 2021; 1 tree, 0 not, 255 outside the district; EPSG:32642, 10 m |
-| `loss_year_<d>.tif` | uint16: 2019-2025 year of first detection, 1 = undated (only 2018->2025), 0 = no loss, 255 = no data (outside the district, or tree cover of either WorldCover map that no pair assessed: no clear observation in both years, or tree only in WorldCover 2021 when only pairs starting before 2021 ran, as with `--pairs period`) |
-| `loss_<d>.geojson` | EPSG:4326, one feature per connected region of one loss year: `id, district, year, dating, period_before, period_after, area_ha` (UTM), `presumed_cause, cause_confidence, cause_evidence, mean_dndvi, mean_dnbr` (dNBR = NBR before - after), `firms_count, firms_checked, roads_checked` |
+| `tree_cover_<d>.tif` | uint8, band 1 = forest mask of pairs starting before 2021 (WorldCover 2020 + 2021, filtered), band 2 = forest mask of pairs from 2021 (WorldCover 2021, filtered), band 3 = WorldCover 2020 + 2021 tree cover before the filter; 1 forest, 0 not, 255 outside the district; EPSG:32642, 10 m |
+| `loss_year_<d>.tif` | uint16: 2019-2025 year of first detection, 1 = undated (only 2018->2025), 0 = no loss, 255 = no data (outside the district, or a pixel of either forest mask that no pair assessed: no clear observation in both years, or in the from-2021 mask only when only pairs starting before 2021 ran, as with `--pairs period`); tree cover removed by the forest-context filter is 0 |
+| `loss_<d>.geojson` | EPSG:4326, one feature per connected region of one loss year: `id, district, year, dating, period_before, period_after, area_ha` (UTM), `presumed_cause, cause_confidence, cause_evidence, mean_dndvi, mean_dnbr` (dNBR = NBR before - after), `firms_count, firms_checked, roads_checked`, and since stage 4 `mean_dndbi, construction_signal` (true / false / null = unknown) |
 | `loss_2018_2025_<d>.geojson` | the mandatory pair alone; `year` = most common loss year of its pixels (`dating = majority_of_annual`) or null |
 | `periods/loss_<pair>.geojson` | loss first detected in each annual pair (for period selection) |
 | `summary_<d>.csv` | area (ha) and polygon count by year x presumed cause, totals, the 2018-2025 pair, per OSM protected area when OSM has one |
