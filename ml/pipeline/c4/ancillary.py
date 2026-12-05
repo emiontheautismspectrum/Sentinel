@@ -75,7 +75,15 @@ def firms_hotspots(bbox_wgs84, start: date, end: date, epsg: int, enabled: bool 
         if cache.exists():
             return cache.read_text(encoding="utf-8")
         url = config.FIRMS_AREA_URL.format(key=key, source=source, area=area, days=days, date=day.isoformat())
-        r = requests.get(url, timeout=120, headers={"User-Agent": USER_AGENT})
+        waited = 0.0
+        while True:
+            r = requests.get(url, timeout=120, headers={"User-Agent": USER_AGENT})
+            if "transaction limit" not in r.text.lower() or waited >= config.FIRMS_LIMIT_MAX_WAIT_S:
+                break
+            if waited == 0.0:
+                log.info("FIRMS transaction limit reached at %s %s; waiting for the 10-minute window", source, day)
+            time.sleep(config.FIRMS_LIMIT_WAIT_S)
+            waited += config.FIRMS_LIMIT_WAIT_S
         if r.status_code == 200 and r.text.lower().startswith("latitude"):
             text = r.text
         elif r.status_code == 200 and r.text.strip() == "":

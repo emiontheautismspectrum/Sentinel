@@ -192,3 +192,24 @@ def test_firms_chunks_of_five_days_and_errors_without_key(tmp_path, monkeypatch)
     bad = ancillary.firms_hotspots((68.0, 39.5, 68.9, 40.1), date(2020, 7, 1), date(2020, 7, 3), 32642,
                                    cache_dir=tmp_path)
     assert not bad.checked and "Expects [1..5]" in bad.note and "secretkey123" not in bad.note
+
+
+def test_firms_waits_for_the_transaction_window(tmp_path, monkeypatch):
+    from datetime import date
+
+    from pipeline.c4 import ancillary
+
+    answers = iter([(400, "Exceeding allowed transaction limit."), (400, "Exceeding allowed transaction limit."),
+                    (200, "latitude,longitude,acq_date\n")])
+
+    class Resp:
+        def __init__(self, status, text):
+            self.status_code, self.text = status, text
+
+    monkeypatch.setenv("FIRMS_MAP_KEY", "k")
+    monkeypatch.setattr(ancillary.requests, "get", lambda url, timeout, headers: Resp(*next(answers)))
+    monkeypatch.setattr(ancillary.time, "sleep", lambda s: None)
+    monkeypatch.setattr(config, "FIRMS_SOURCES", ("MODIS_SP",))
+    hs = ancillary.firms_hotspots((68.0, 39.5, 68.9, 40.1), date(2020, 7, 1), date(2020, 7, 3), 32642,
+                                  cache_dir=tmp_path)
+    assert hs.checked and hs.points_utm == []
