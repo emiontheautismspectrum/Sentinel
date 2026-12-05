@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -316,6 +317,67 @@ def _norm_section(load) -> str:
     return "\n".join(lines)
 
 
+def _recause(props: dict, dndvi: float):
+    """The cause rules again for one published polygon, with another mean dNDVI. Shape and road enter the
+    rules only as pass / fail, which cause_evidence states (PP >= 0.4, road <= 200 m)."""
+    from pipeline import cause as cm
+
+    ev = props["cause_evidence"].split("; ")
+    pp = next((t for t in ev if t.startswith("PP ")), "")
+    road = next((t for t in ev if t.startswith("road ")), "")
+    near = f"<={cm.LOGGING_ROAD_MAX_M:.0f} m" in road
+    rd = None if not props["roads_checked"] else (0.0 if near else math.inf)
+    fc = props["firms_count"] if props["firms_checked"] else None
+    return cm.classify(dndvi, props["mean_dnbr"], 1.0 if f">={cm.LOGGING_PP_MIN}" in pp else 0.0, fc, rd,
+                       props["mean_dndbi"])
+
+
+def _cause_basis_section(load) -> str:
+    from pipeline.cause import LOGGING_DNDVI_MAX
+
+    lines = ["### Presumed cause on normalised vs raw dNDVI (deviation from the pre-declaration)", "",
+             "The cause rules were declared on the polygon's mean dNDVI before stage 4. With the background "
+             "normalisation the published causes apply the unchanged logging rule (mean dNDVI <= "
+             f"{LOGGING_DNDVI_MAX:g}, `pipeline/cause.py`) to the mean dNDVI_rel, the quantity the detection uses. "
+             "That was not stated before the runs: the adversarial review found it, and it was then declared in "
+             "`pipeline/config.py` without changing any value. Below, the cause of every published polygon "
+             "(dated layer) is recomputed with the raw mean (mean dNDVI_rel + the pair's background from run.json, "
+             "4 decimals). Fire and clearing/construction do not depend on dNDVI, so only logging vs degradation "
+             "can change. Given dNDVI_rel, the recomputation reproduces the published cause and confidence of "
+             "every polygon (count in the last line).", ""]
+    for d in config.C4_DISTRICTS:
+        run, fc = load(R / d / "run.json"), load(R / d / f"loss_{d}.geojson")
+        if not (run and fc and run.get("dndvi_normalise")):
+            lines += [f"`{d}`: no normalised run.", ""]
+            continue
+        bg = run.get("dndvi_background") or {}
+        tab: dict = {}
+        moved, same, n = [], 0, 0
+        for f in fc["features"]:
+            p = f["properties"]
+            if p.get("mean_dndvi") is None:
+                continue
+            n += 1
+            pid = f"{p['period_before'][:4]}_{p['period_after'][:4]}"
+            rel = float(p["mean_dndvi"])
+            raw = rel + float((bg.get(pid) or {}).get("median_dndvi") or 0.0)
+            a, b = _recause(p, rel), _recause(p, raw)
+            same += (a.presumed_cause, a.cause_confidence) == (p["presumed_cause"], p["cause_confidence"])
+            for k, c in ((0, p["presumed_cause"]), (1, b.presumed_cause)):
+                t = tab.setdefault(c, [[0.0, 0], [0.0, 0]])[k]
+                t[0] += p["area_ha"]
+                t[1] += 1
+            if b.presumed_cause != p["presumed_cause"]:
+                moved.append(f"#{p['id']} ({pid}, {p['area_ha']:.2f} ha, dNDVI_rel {rel:.3f} / raw {raw:.3f}): "
+                             f"{p['presumed_cause']} -> {b.presumed_cause}")
+        rows = [[c, f"{v[0][0]:.2f} ({v[0][1]})", f"{v[1][0]:.2f} ({v[1][1]})"] for c, v in sorted(tab.items())]
+        lines += [f"`{d}`:", "", _table(["Presumed cause", "Published (dNDVI_rel): ha (polygons)",
+                                         "With raw dNDVI: ha (polygons)"], rows), "",
+                  ("Polygons that change: " + "; ".join(moved) + "." if moved else "No polygon changes cause.")
+                  + f" Published cause and confidence reproduced for {same} of {n} polygons.", ""]
+    return "\n".join(lines)
+
+
 def _credits_table(run: dict) -> str:
     rows = []
     for y, js in sorted(run["openeo"]["per_year"].items()):
@@ -538,10 +600,17 @@ def _archa_section(load) -> str:
 LIMITS = """### Limitations (Challenge 4)
 
 - **Presumed cause without field data.** Fire / logging / degradation come from fixed rules on dNBR, dNDVI, shape,
-  roads and fire hotspots, written before the results and never checked on the ground or tuned.
+  roads and fire hotspots, written before the results and never checked on the ground or tuned. One deviation:
+  in stage 4 the logging rule reads the background-normalised dNDVI, which was declared only after the runs (see
+  "Presumed cause on normalised vs raw dNDVI" for its effect).
 - **Fire hotspots not checked** when `FIRMS_MAP_KEY` is not set (see "FIRMS checked" per district): in stage-4
   runs a fire label without a hotspot has confidence low at most, and clearing/construction without FIRMS is low;
   small or low-severity fires are likely labelled degradation or logging.
+- **A hotspot is near in space and long in time.** When FIRMS is checked, one MODIS / VIIRS hotspot within 1 km of
+  the polygon at any time from 1 July of the first year to 31 August of the second (about 14 months; for undated
+  polygons, found only in the 2018->2025 pair, the whole seven years) makes it fire.
+  A field or stubble burn next to the forest in that window is enough, so some fire labels may be clearings or
+  die-off near a burn; the hotspot dates were not compared with the loss.
 - **Tree cover outside forest.** WorldCover "tree cover" includes orchards, shelterbelts and trees in villages in
   the irrigated plains. The stage-4 forest-context filter (patch >= 5 ha, more than 30 m from cropland / built-up) removes
   most of it, but large orchards and tree belts away from mapped cropland stay, and WorldCover cropland errors
@@ -595,7 +664,8 @@ def render_section(load, zaamin_ref: Path | None = None) -> str:
     parts = ["Generated from `data/results/challenge4/` by `python -m validation.challenge4 report`. Brief: Zaamin "
              "and Bostanlyk districts, forest loss 2018-2025, July-August composites, loss year and presumed cause; "
              "accuracy against Hansen GFC and manual points with precision, recall and F1 (no plain accuracy).",
-             _patch_section(load), _mask_section(load), _radiometry_section(load), _norm_section(load)]
+             _patch_section(load), _mask_section(load), _radiometry_section(load), _norm_section(load),
+             _cause_basis_section(load)]
     for d in config.C4_DISTRICTS:
         parts.append(_district_section(load, d))
     parts.append(_manual_section(load, zaamin_ref))

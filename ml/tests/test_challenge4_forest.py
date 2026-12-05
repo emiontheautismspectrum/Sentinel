@@ -312,3 +312,20 @@ def test_firms_requests_running_at_a_refusal_are_not_sent_again(tmp_path, monkey
 
     hs = _firms(monkeypatch, tmp_path, fake_get, 40, workers=4)  # 8 chunks of 5 days
     assert hs.checked and len(sent) == 9 and len(set(sent)) == 8  # only the refused chunk twice
+
+
+def test_cause_recomputed_from_published_evidence():
+    import itertools
+    import math
+
+    from pipeline import cause as cm
+    from validation import challenge4_text as ct
+
+    for dndvi, dnbr, pp, fc, rd, dndbi in itertools.product(
+            (-0.25, -0.35), (0.05, 0.30, None), (0.2, 0.6), (None, 0, 2), (None, 50.0, 500.0, math.inf), (0.02, 0.2)):
+        c = cm.classify(dndvi, dnbr, pp, fc, rd, dndbi)
+        props = {"cause_evidence": c.cause_evidence, "roads_checked": rd is not None, "firms_checked": fc is not None,
+                 "firms_count": fc, "mean_dnbr": dnbr, "mean_dndbi": dndbi}
+        for other in (dndvi, dndvi + 0.08, dndvi - 0.08):
+            got, want = ct._recause(props, other), cm.classify(other, dnbr, pp, fc, rd, dndbi)
+            assert (got.presumed_cause, got.cause_confidence) == (want.presumed_cause, want.cause_confidence)
