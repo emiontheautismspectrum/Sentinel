@@ -217,7 +217,7 @@ UKR_FOREST_TREECOVER_MIN = 30
 EE_PROJECT_DEFAULT = "sentinel-uzspace"
 
 # --------------------------------------------------------------------------- Random Forest
-ARTIFACTS_DIR = ML_DIR / "artifacts"  # gitignored: rf_<version>.joblib + rf_<version>.json
+ARTIFACTS_DIR = ML_DIR / "artifacts"  # rf_<version>.joblib (gitignored) + its card rf_<version>.json (tracked)
 TRAINING_DIR = DATA_DIR / "training"  # sampled pixels (parquet) + manifests
 RF_VERSION = "rf_v1"
 MODEL_CHOICES = ("threshold", "rf")

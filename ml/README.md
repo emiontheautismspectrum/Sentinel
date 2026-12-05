@@ -133,8 +133,14 @@ reference rasters per grid), so reruns do not download again.
 ```
 
 - `polygons`: EPSG:4326, one feature per loss patch, largest first, with feature
-  `id` and properties `area_ha`, `cause` (null), `became` (null), `confidence`
-  (null for the threshold model).
+  `id` and properties `area_ha`, `cause` (null), `became` (null), `confidence`.
+- `confidence`: the field name is kept for the result contract, but the value is
+  not a calibrated probability. For the RF it is the mean of the forest's
+  predicted probability over the polygon's pixels (`class_weight="balanced"`, no
+  calibration step); pixels are mapped as loss only at or above the model's
+  threshold (0.93 for `rf_v1`), so every polygon scores near the top of the range.
+  It ranks the polygons of one run, nothing more. It is null for the threshold
+  model. Do not show it to users as a percentage or as "probability of loss".
 - `loss_percent` = loss area / forest area before x 100. If forest area is 0 it is
   0 and a `warnings` list is added.
 - `warnings` is optional (present only when non-empty). Besides zero forest it
@@ -273,7 +279,7 @@ dataset card and checked on the files:
 | License | **CC BY-NC-SA 4.0** (card metadata): attribution, non-commercial, share-alike. We use the data only to train and evaluate; the model files (`ml/artifacts/*.joblib`) are derived from it, are not committed and must not be used commercially. |
 | Samples | triplets `A` (start image), `B` (end image), `label`; splits train 13,783, val 2,454, test 3,168; temporal pairs 2017-2020 and 2020-2024 |
 | Channels (A and B) | 1 B2, 2 B3, 3 B4, 4 B8, 5 B11, 6 B12, 7 NDVI, 8 NBR, 9 NDMI, 10 NBR2; float32 |
-| Value scaling | not stated on the card; the values are surface reflectance 0..1 (forest B2 about 0.02, B8 about 0.3), the same scale as our composites (DN x 0.0001); compared in `docs/validation.md` |
+| Value scaling | not stated on the card; the values are surface reflectance 0..1 (forest B2 about 0.02, B8 about 0.3), with no gross scaling difference from our composites (DN x 0.0001): the six-band check in `docs/validation.md` rules out a factor of about 3 or more, not a smaller one |
 | Index channels | the card gives no formulas; they differ from NDVI/NBR/NDMI recomputed from the bands by up to several hundredths, so we recompute indices from the bands for both sources and do not use channels 7-10 |
 | Tile | 256 x 256 px, EPSG:3857, 10 m pixel in Web Mercator units (about 6.5 m on the ground at 50 N) |
 | Label | binary change mask from Hansen GFC, change = `label > 0`; the exact loss years of a window are not stated; `python -m training.prepare` compares the labels with Hansen loss-year windows (result in `docs/validation.md`) |
@@ -385,7 +391,7 @@ python -m training.report                      # stage 2 section of docs/validat
 `python -m pipeline.run ... --model rf` runs the pipeline with the Random Forest
 (`--rf-version` picks the model file); `result.json` then has
 `model.version = "rf_v1"` and each polygon's `confidence` = mean predicted
-probability inside it. The default stays `--model threshold` until the RF beats
+probability inside it (uncalibrated, see `confidence` under result.json). The default stays `--model threshold` until the RF beats
 it on Level 1 and Level 2 (`config.MODEL_DEFAULT`).
 
 ### Metrics
@@ -414,7 +420,11 @@ never shows old labels; `reference_points` also refuses a CSV whose coordinates 
 not match the sheet. Labels are kept in the browser until "Export CSV"
 downloads `labels_<aoi>.csv`. `python -m validation.reference_points` then
 estimates precision, recall and F1 of both models with stratum weights and 95 %
-confidence intervals, excluding "unsure" points (and counting them).
+intervals (Wilson score intervals for precision, recall and the loss share, with
+the effective sample size of the stratified estimate; bootstrap for F1), excluding
+"unsure" points (and counting them). Degenerate intervals (an estimate of 0 or 1,
+no design variance, an empty denominator, a zero-width bootstrap) are flagged in
+`ci_notes` and listed in the report.
 
 ## Deviations from the brief
 
@@ -463,7 +473,7 @@ confidence intervals, excluding "unsure" points (and counting them).
   above). An earlier attempt streamed the archives from the start; it was stopped
   after about 8 GB in total (val 4.0 GB, train 2.5 GB, test 1.5 GB at the last log
   lines) because it reached only the first region; valid files from it are reused,
-  and its unused files stay on disk (not in any manifest). Region coverage: train
+  and its unused files (not in any manifest) were deleted on 2026-12-05. Region coverage: train
   has tiles in 9 of 10 id bins (the last bin, ids 6654-7392, has no reachable
   labels); test in 3 of 5 bins (ids 0-1041), because the loose "before" images of
   the earlier upload exist only there; val in all 4 bins.
@@ -490,8 +500,24 @@ confidence intervals, excluding "unsure" points (and counting them).
   estimators of Stehman (2014), which equal those of Olofsson et al. (2014) when
   strata and map classes coincide; the F1 interval comes from a stratified bootstrap,
   and the F1 difference between the models from a paired bootstrap (RF counts as
-  better on Level 1 only if that interval is above 0). Level 2 counts RF as better
-  only if it is better on the pooled counts and on the mean over AOIs.
+  better on Level 1 only if that interval is above 0). Precision, recall and the
+  loss share get Wilson score intervals with the effective sample size
+  n_eff = R(1 - R)/V, set to the number of points in the denominator when it is
+  larger, when R is 0 or 1, or when V is 0 (NCHS rule; Parker et al. 2017). The
+  stage 2 review replaced the normal-approximation intervals (R +- 1.96 sqrt(V)),
+  which give [1, 1] for an all-correct sample, before any Level 1 label existed.
+- **Level 2 rule, made stricter after the results**: RF counts as better on Level 2
+  only if its strict and tolerant F1 are higher on the pooled counts, as the mean
+  over AOIs, and on a majority of the AOIs. The majority condition was added at the
+  stage 2 review, after the Level 2 results were known: pooled and mean alone read
+  "better", but that gain came from one AOI of four (`ca_kazakhstan_2`, a change
+  that looks like a burn or canopy dieback), and RF predicts no loss in the other
+  three. The change can only keep the threshold as the default, never promote RF.
+- **Scaling check conclusion**: it compares all six bands and NDVI, and its verdict
+  is "no gross scaling error" (every band's median ratio within 1/3..3, dark
+  visible bands within 0.1). An earlier wording said the remaining differences were
+  only regional and seasonal; the check cannot show that, and a scaling error below
+  about 3x would pass it.
   The exported CSV keeps unlabelled points with an empty label; they are excluded
   and counted like "unsure".
 - **Tolerance as a distance**: "within 30 m" is the Euclidean distance between pixel
