@@ -260,7 +260,7 @@ Note on `ca_kazakhstan_1`: the Hansen 2023 loss (436 ha in the domain) is not vi
 | `uz_test_zaamin` | rf | n/a | 0.000 [0.000, 0.074] | 0.000 [0.000, 0.000] | 98 used, 2 unsure, 0 unlabelled |
 | `uz_test_zaamin` | rf - threshold |  |  | -1.000 [-1.000, -1.000] | paired bootstrap |
 
-Design-based estimates with stratum weights (Stehman 2014; Olofsson et al. 2014), strata = union of both models' predicted loss vs the rest of the forest domain. Precision and recall intervals: Wilson score intervals with the effective sample size of the stratified estimate (at most the number of points behind it); F1 interval from a stratified bootstrap; the F1 difference has a paired bootstrap interval, and RF counts as better only when that interval is above 0. Source: `data/label_sheets/<aoi>/reference_<aoi>.json`.
+Design-based estimates with stratum weights (Stehman 2014; Olofsson et al. 2014), strata = union of both models' predicted loss vs the rest of the forest domain. Precision and recall intervals: Wilson score intervals with the effective sample size of the stratified estimate (at most the number of points behind it); F1 interval from a stratified bootstrap; the F1 difference has a paired bootstrap interval, and RF counts as better only when that interval is above 0. Source: `reference_<aoi>.json` in `docs/validation/labels/<aoi>/` (copies of the sheet's files, in git) when present, else in `data/label_sheets/<aoi>/`.
 
 Degenerate intervals (read these with care):
 
@@ -696,7 +696,7 @@ Before / after the forest-context filter: both maps scored against the same Hans
 
 ### Manual validation
 
-`uz_test_zaamin`, 2021-06-01/2021-08-31 vs 2022-06-01/2022-08-31 (**June-August** composites: the sheet was made for the stage 1/2 run, not for the July-August Challenge 4 maps, and its labels are not re-scored against them). Numbers as produced by `validation.reference_points` in the review-fix session (file `reference_uz_test_zaamin.json`, 2026-12-05 06:26 UTC), not recomputed: 98 points used (2 unsure); threshold precision 1.000 [0.926, 1.000], recall 1.000 [0.185, 1.000], F1 1.000 [1.000, 1.000] (95 % intervals; precision is the headline, recall is poorly constrained; second interpreter and adjudicator: Claude, see Level 1 above). This is an AOI of 16 km2 inside the Zaamin district, not the district.
+`uz_test_zaamin`, 2021-06-01/2021-08-31 vs 2022-06-01/2022-08-31 (**June-August** composites: the sheet was made for the stage 1/2 run, not for the July-August Challenge 4 maps, and its labels are not re-scored against them). Numbers as produced by `validation.reference_points` in the review-fix session (file `docs/validation/labels/uz_test_zaamin/reference_uz_test_zaamin.json`), not recomputed: 98 points used (2 unsure); threshold precision 1.000 [0.926, 1.000], recall 1.000 [0.185, 1.000], F1 1.000 [1.000, 1.000] (95 % intervals; precision is the headline, recall is poorly constrained; second interpreter and adjudicator: Claude, see Level 1 above). This is an AOI of 16 km2 inside the Zaamin district, not the district.
 
 Bostanlyk Level 1, sheet `c4_bostanlyk_2023_2024` (60 points spread over the forest domain of the district run, strata {'predicted_loss': 30, 'predicted_no_loss': 30}). **The estimate covers only pair 2023_2024** (2023-07-01/2023-08-31 vs 2024-07-01/2024-08-31, July-August composites), not the other annual pairs, the 2018->2025 pair or the dated layer.
 
@@ -819,3 +819,24 @@ Dynamic World (most frequent label of July-August 2018 = trees) maps substantial
 - **Dating detail.** A patch that grew over two years is split into two polygons (one per year); patches found
   only in 2018->2025 are undated and may be slow change or loss outside the decidable pixels of the annual pairs.
 <!-- CHALLENGE4:END -->
+
+## Live analysis vs district results
+
+Two paths produce loss polygons with a presumed cause. They share the cause rules (`ml/pipeline/cause.py`), but not
+the inputs those rules see, so their causes are not comparable.
+
+| | District results (Challenge 4, `python -m pipeline.challenge`) | Live analysis (API job: `ml/worker.py` -> `pipeline.run` -> `ml/causes.py`) |
+|---|---|---|
+| Periods | July-August median composites of every year 2018-2025 | the before / after periods the user chooses |
+| Forest mask | WorldCover 2020 + 2021 tree cover (union before 2021) with the forest-context filter (patch >= 5 ha, > 30 m from cropland / built-up) | WorldCover 2021 tree cover only, no context filter |
+| dNDVI (detection and the logging rule) | background-normalised per pair (dNDVI_rel) | raw dNDVI |
+| Construction rule (dNDBI >= 0.10 and a road within 200 m, no FIRMS hotspot -> logging, "clearing/construction") | applied | never fires: dNDBI is not passed, so `construction_signal` is unknown |
+| Polygon means of dNDVI and dNBR | pixels of the loss region | every pixel the polygon touches (`all_touched`) |
+| FIRMS hotspots, OSM roads | checked (FIRMS needs `FIRMS_MAP_KEY`) | checked the same way when available |
+| Stored cause fields | GeoJSON: `presumed_cause`, `cause_confidence`, `cause_evidence`, `construction_signal`, `firms_count`, mean indices | database: `cause`, `cause_confidence`, `cause_evidence` |
+
+The causes of the live analysis are therefore indicative only. For example, a clearing next to a road with a
+burn-like dNBR is "fire" there (confidence low without a FIRMS hotspot) but "logging, clearing/construction" in the
+district results, and a region-wide NDVI drop makes the logging threshold (-0.30) easier to reach on raw dNDVI.
+The Challenge 4 accuracy figures (Hansen per pair, Bostanlyk manual points) describe the district results; the stage
+1 and 2 figures describe the loss detection of `pipeline.run`; no figure in this document checks the causes.
