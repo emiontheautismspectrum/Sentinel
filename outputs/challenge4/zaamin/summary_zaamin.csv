@@ -1,0 +1,73 @@
+group,unit,year,presumed_cause,area_ha,polygons
+district,all,2021,fire,2.01,1
+district,all,2021,logging,0.0,0
+district,all,2021,degradation,0.0,0
+district,all,2021,all,2.01,1
+district,all,2022,fire,2.53,8
+district,all,2022,logging,0.0,0
+district,all,2022,degradation,0.0,0
+district,all,2022,all,2.53,8
+district,all,2024,fire,0.0,0
+district,all,2024,logging,1.05,1
+district,all,2024,degradation,0.56,1
+district,all,2024,all,1.61,2
+district,all,undated,fire,4.97,10
+district,all,undated,logging,0.62,1
+district,all,undated,degradation,0.0,0
+district,all,undated,all,5.59,11
+district,all,all,fire,9.51,19
+district,all,all,logging,1.67,2
+district,all,all,degradation,0.56,1
+district,all,all,all,11.74,22
+pair_2018-2025,all,2018-2025,fire,6.19,3
+pair_2018-2025,all,2018-2025,logging,0.62,1
+pair_2018-2025,all,2018-2025,degradation,0.0,0
+pair_2018-2025,all,2018-2025,all,6.81,4
+forest_unit,Zaamin National Park,2021,fire,2.01,1
+forest_unit,Zaamin National Park,2021,logging,0.0,0
+forest_unit,Zaamin National Park,2021,degradation,0.0,0
+forest_unit,Zaamin National Park,2021,all,2.01,1
+forest_unit,Zaamin National Park,2022,fire,2.53,8
+forest_unit,Zaamin National Park,2022,logging,0.0,0
+forest_unit,Zaamin National Park,2022,degradation,0.0,0
+forest_unit,Zaamin National Park,2022,all,2.53,8
+forest_unit,Zaamin National Park,2024,fire,0.0,0
+forest_unit,Zaamin National Park,2024,logging,0.0,0
+forest_unit,Zaamin National Park,2024,degradation,0.0,0
+forest_unit,Zaamin National Park,2024,all,0.0,0
+forest_unit,Zaamin National Park,undated,fire,4.97,10
+forest_unit,Zaamin National Park,undated,logging,0.0,0
+forest_unit,Zaamin National Park,undated,degradation,0.0,0
+forest_unit,Zaamin National Park,undated,all,4.97,10
+forest_unit,Zaamin State Reserve,2021,fire,0.0,0
+forest_unit,Zaamin State Reserve,2021,logging,0.0,0
+forest_unit,Zaamin State Reserve,2021,degradation,0.0,0
+forest_unit,Zaamin State Reserve,2021,all,0.0,0
+forest_unit,Zaamin State Reserve,2022,fire,0.0,0
+forest_unit,Zaamin State Reserve,2022,logging,0.0,0
+forest_unit,Zaamin State Reserve,2022,degradation,0.0,0
+forest_unit,Zaamin State Reserve,2022,all,0.0,0
+forest_unit,Zaamin State Reserve,2024,fire,0.0,0
+forest_unit,Zaamin State Reserve,2024,logging,0.0,0
+forest_unit,Zaamin State Reserve,2024,degradation,0.0,0
+forest_unit,Zaamin State Reserve,2024,all,0.0,0
+forest_unit,Zaamin State Reserve,undated,fire,0.0,0
+forest_unit,Zaamin State Reserve,undated,logging,0.0,0
+forest_unit,Zaamin State Reserve,undated,degradation,0.0,0
+forest_unit,Zaamin State Reserve,undated,all,0.0,0
+forest_unit,Kusavli-Say Nature Reserve,2021,fire,0.0,0
+forest_unit,Kusavli-Say Nature Reserve,2021,logging,0.0,0
+forest_unit,Kusavli-Say Nature Reserve,2021,degradation,0.0,0
+forest_unit,Kusavli-Say Nature Reserve,2021,all,0.0,0
+forest_unit,Kusavli-Say Nature Reserve,2022,fire,0.0,0
+forest_unit,Kusavli-Say Nature Reserve,2022,logging,0.0,0
+forest_unit,Kusavli-Say Nature Reserve,2022,degradation,0.0,0
+forest_unit,Kusavli-Say Nature Reserve,2022,all,0.0,0
+forest_unit,Kusavli-Say Nature Reserve,2024,fire,0.0,0
+forest_unit,Kusavli-Say Nature Reserve,2024,logging,0.0,0
+forest_unit,Kusavli-Say Nature Reserve,2024,degradation,0.0,0
+forest_unit,Kusavli-Say Nature Reserve,2024,all,0.0,0
+forest_unit,Kusavli-Say Nature Reserve,undated,fire,0.0,0
+forest_unit,Kusavli-Say Nature Reserve,undated,logging,0.0,0
+forest_unit,Kusavli-Say Nature Reserve,undated,degradation,0.0,0
+forest_unit,Kusavli-Say Nature Reserve,undated,all,0.0,0
