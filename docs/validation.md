@@ -759,6 +759,17 @@ Dynamic World (most frequent label of July-August 2018 = trees) maps substantial
   forest (section above; compare raw and normalised). It removes one number per pair for the whole area: shifts that
   differ between elevations, slopes or forest types stay, and a real decline of the whole forest (for example a
   drought die-off everywhere) is removed as well. dNBR and dNDBI (cause rules) are not normalised.
+- **Normalisation under-estimates burn area.** Subtracting a negative background moves the threshold on the raw
+  dNDVI further down (pair 2020_2021 in Zaamin: background -0.0697, so about -0.27 raw), and a burn whose drop is
+  moderate loses most of its area. Zaamin, runs of 2026-12-05: the 2021 fire polygon id 11 (FIRMS hotspots on
+  1 August 2021) is 2.01 ha, while the raw-dNDVI run maps 11.58 ha at the same place (all of it inside the
+  filtered forest mask, so not the filter); of those 11.58 ha the normalised run dates 2.01 ha to 2021 and 0.45 ha
+  to 2022, finds 4.03 ha only in the 2018->2025 pair (undated) and 5.09 ha not at all.
+- **A fire inside the July-August window is diluted by the median composite.** Each year is the median of the clear
+  observations from 1 July to 31 August, so a fire in that window leaves pre-fire observations in the after
+  composite: the drop of the pair is weaker than the burn (the Zaamin fire above burned on 1 August 2021, about
+  half-way through the window), and the rest of the loss appears in the next pair or only in 2018->2025. Not
+  checked per observation.
 - **Archa (open juniper) under-detection.** Loss is only searched inside WorldCover tree cover; global masks miss
   much open juniper woodland (see the check above), so loss there is missed.
 - **Terrain shadows** on steep north-facing slopes are not corrected (no DEM illumination mask); different sun
