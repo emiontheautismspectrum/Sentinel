@@ -16,8 +16,13 @@ strata and map classes coincide:
     recall    (producer's accuracy of loss) = sum_h N_h mean_h(m*y) / sum_h N_h mean_h(y)
     V(R) = 1/X^2 * sum_h N_h^2 (1 - n_h/N_h) (s2_yh + R^2 s2_xh - 2 R s_xyh) / n_h
 
-95 % confidence intervals: R +- 1.96 sqrt(V) for precision and recall (clipped
-to 0..1); F1 = 2PR/(P+R) with a percentile interval from a stratified bootstrap
+95 % confidence intervals for precision, recall and the reference loss share:
+Wilson score intervals (Wilson 1927, JASA 22:209-212) with the effective sample
+size of the stratified estimate, n_eff = R (1 - R) / V, set to n, the number of
+points in the ratio's denominator (mapped loss for precision, reference loss for
+recall), when n_eff > n, R is 0 or 1, or V is 0 (as in the NCHS data presentation
+standards for proportions, Parker et al. 2017). Those last cases are flagged in
+"ci_notes". F1 = 2PR/(P+R) with a percentile interval from a stratified bootstrap
 (config.RANDOM_SEED, 2000 resamples). The F1 difference rf - threshold gets a
 paired bootstrap interval (both models scored on the same resampled points); a
 model counts as better on this level only when that interval excludes 0.
@@ -78,11 +83,26 @@ def _ratio_estimate(num: dict, den: dict, N: dict) -> tuple[float | None, float 
     return R, var / X ** 2
 
 
-def _ci(est: float | None, var: float | None, z: float) -> list[float] | None:
-    if est is None or var is None:
-        return None
-    half = z * np.sqrt(max(var, 0.0))
-    return [round(max(0.0, est - half), 4), round(min(1.0, est + half), 4)]
+def wilson(p: float, n: float, z: float) -> list[float]:
+    """Wilson score interval for a proportion p from n (effective) observations."""
+    d = 1 + z * z / n
+    centre = (p + z * z / (2 * n)) / d
+    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return [round(max(0.0, centre - half), 4), round(min(1.0, centre + half), 4)]
+
+
+def _ci(est: float | None, var: float | None, n: int, z: float) -> tuple[list[float] | None, float | None, str | None]:
+    """(interval, effective sample size, note). n = points in the ratio's denominator.
+    The note flags every degenerate case: no points, an estimate of 0 or 1, no variance."""
+    if est is None or var is None or n == 0:
+        return None, None, "undefined: no point in the denominator"
+    eps = 1e-12
+    if est <= eps or est >= 1 - eps or var <= eps * eps:
+        p = 0.0 if est <= eps else 1.0 if est >= 1 - eps else est
+        why = f"estimate {p:g}" if p in (0.0, 1.0) else "design variance 0"
+        return wilson(p, n, z), float(n), f"degenerate ({why}): Wilson interval with n = {n} points"
+    n_eff = min(est * (1 - est) / var, float(n))
+    return wilson(est, n_eff, z), round(n_eff, 2), None
 
 
 def _f1(p: float | None, r: float | None) -> float | None:
@@ -121,7 +141,9 @@ def estimate(points: list[dict], labels: dict[str, str], N: dict[str, int], leve
     # Share of the domain that is reference loss (area proportion), with its CI.
     ones = {h: np.ones(len(by_h[h])) for h in strata}
     share, share_var = _ratio_estimate(y, ones, N)
-    out["reference_loss_share"] = {"estimate": None if share is None else round(share, 4), "ci": _ci(share, share_var, z)}
+    s_ci, s_neff, s_note = _ci(share, share_var, len(used), z)
+    out["reference_loss_share"] = {"estimate": None if share is None else round(share, 4), "ci": s_ci,
+                                   "n_eff": s_neff, **({"ci_note": s_note} if s_note else {})}
     rng = np.random.default_rng(seed)
     q = [100 * (0.5 - level / 2), 100 * (0.5 + level / 2)]
     # One set of resamples for both models: the F1 difference is a paired comparison.
@@ -144,11 +166,18 @@ def estimate(points: list[dict], labels: dict[str, str], N: dict[str, int], leve
         if f1 is not None and boot:
             lo, hi = np.percentile(boot, q)
             f1_ci = [round(float(lo), 4), round(float(hi), 4)]
+        n_mapped = int(sum(m[h].sum() for h in strata))
+        n_ref = int(sum(y[h].sum() for h in strata))
+        p_ci, p_neff, p_note = _ci(p_est, p_var, n_mapped, z)
+        r_ci, r_neff, r_note = _ci(r_est, r_var, n_ref, z)
+        notes = {"precision": p_note, "recall": r_note, "f1": _boot_note(f1_ci, len(boot), bootstrap)}
         out["models"][model] = {
-            "precision": None if p_est is None else round(p_est, 4), "precision_ci": _ci(p_est, p_var, z),
-            "recall": None if r_est is None else round(r_est, 4), "recall_ci": _ci(r_est, r_var, z),
+            "precision": None if p_est is None else round(p_est, 4), "precision_ci": p_ci,
+            "recall": None if r_est is None else round(r_est, 4), "recall_ci": r_ci,
             "f1": None if f1 is None else round(f1, 4), "f1_ci": f1_ci,
-            "mapped_loss_points": int(sum(m[h].sum() for h in strata)),
+            "n_eff": {"precision": p_neff, "recall": r_neff},
+            "ci_notes": {k: v for k, v in notes.items() if v},
+            "mapped_loss_points": n_mapped,
         }
     a, b = out["models"]["rf"]["f1"], out["models"]["threshold"]["f1"]
     diffs = [x - y_ for x, y_ in zip(boot_by_model["rf"], boot_by_model["threshold"]) if x is not None and y_ is not None]
@@ -156,8 +185,20 @@ def estimate(points: list[dict], labels: dict[str, str], N: dict[str, int], leve
     if delta["estimate"] is not None and diffs:
         lo, hi = np.percentile(diffs, q)
         delta["ci"] = [round(float(lo), 4), round(float(hi), 4)]
+    if note := _boot_note(delta["ci"], len(diffs), bootstrap):
+        delta["ci_note"] = note
     out["delta_f1_rf_minus_threshold"] = delta
     return out
+
+
+def _boot_note(ci: list[float] | None, used: int, total: int) -> str | None:
+    """Flags a degenerate bootstrap interval: zero width, or resamples without reference loss."""
+    parts = []
+    if ci is not None and ci[0] == ci[1]:
+        parts.append(f"zero width: every resample gives {ci[0]:g}")
+    if used < total:
+        parts.append(f"{total - used} of {total} resamples had no reference loss and were skipped")
+    return "; ".join(parts) or None
 
 
 def assess(points_path: Path, labels_path: Path) -> dict:
@@ -183,7 +224,8 @@ def assess(points_path: Path, labels_path: Path) -> dict:
     res.update({"aoi": meta["aoi"], "period_before": meta["period_before"], "period_after": meta["period_after"],
                 "model_versions": meta["models"], "labels_csv": labels_path.name,
                 "sheet_id": meta.get("sheet_id"), "rf_model_sha256": meta.get("rf_model_sha256"),
-                "method": "stratified estimators, Stehman (2014) / Olofsson et al. (2014); F1 CI by stratified bootstrap"})
+                "method": "stratified estimators, Stehman (2014) / Olofsson et al. (2014); precision, recall and share CI: "
+                          "Wilson score with the effective sample size; F1 CI by stratified bootstrap"})
     out = points_path.parent / f"reference_{meta['aoi']}.json"
     out.write_text(json.dumps(res, indent=1), encoding="utf-8")
     return res
