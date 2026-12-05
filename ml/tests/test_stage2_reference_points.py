@@ -99,3 +99,15 @@ def test_labels_of_another_sheet_version_are_refused(tmp_path):
     moved.write_text(NL.join(["point_id,lon,lat,label", *rows, ""]).replace("70.0,", "70.5,"), encoding="utf-8")
     with pytest.raises(PipelineError, match="another version of the sheet"):
         assess(tmp_path / "points.json", moved)
+
+
+def test_model_that_maps_no_loss_has_f1_zero_and_the_difference_is_defined():
+    # rf maps nothing (precision undefined) while the reference has loss: recall 0, F1 0,
+    # so the rf - threshold difference can still decide the default model.
+    p1, l1 = _points("predicted_loss", 10, 8, True, False)
+    p0, l0 = _points("predicted_no_loss", 10, 0, False, False, start=10)
+    res = estimate(p1 + p0, {**l1, **l0}, {"predicted_loss": 100, "predicted_no_loss": 900}, bootstrap=300)
+    rf = res["models"]["rf"]
+    assert rf["precision"] is None and rf["recall"] == 0 and rf["f1"] == 0
+    d = res["delta_f1_rf_minus_threshold"]
+    assert d["estimate"] is not None and d["estimate"] < 0 and d["ci"][1] < 0

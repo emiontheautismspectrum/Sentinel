@@ -297,6 +297,11 @@ def section_l1() -> tuple[str, bool | None]:
             pending.append(f"`{aoi}`: the sheet was drawn with another RF model file; regenerate it "
                            "(`ml/tools/make_label_sheet.py`) before labelling")
             continue
+        if ref is not None and (ref.get("sheet_id"), ref.get("rf_model_sha256")) != (pts.get("sheet_id"),
+                                                                                    pts.get("rf_model_sha256")):
+            pending.append(f"`{aoi}`: `reference_{aoi}.json` belongs to another version of the sheet; re-run "
+                           "`python -m validation.reference_points`")
+            continue
         if ref is None:
             pending.append(f"`{aoi}` ({before} vs {after}): " + (
                 f"sheet with {len(pts['points'])} points generated ({pts['allocation']}), labels pending"

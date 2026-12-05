@@ -269,6 +269,7 @@ def make_sheet(aoi: Path, before: str, after: str, n: int = config.LABEL_SHEET_N
     sheet_id = f"{seed}_{n}_{before}_{after}_" + hashlib.sha256(where.encode()).hexdigest()[:16]
     meta = {
         "aoi": name, "period_before": before, "period_after": after, "created_utc": created, "seed": seed,
+        "sheet_id": sheet_id,
         "runs": {m: str(p.name) for m, p in runs.items()},
         "models": {m: json.loads((p / "result.json").read_text(encoding="utf-8"))["model"]["version"]
                    for m, p in runs.items()},

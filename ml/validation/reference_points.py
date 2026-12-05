@@ -181,6 +181,7 @@ def assess(points_path: Path, labels_path: Path) -> dict:
     res = estimate(meta["points"], labels, meta["stratum_pixels"])
     res.update({"aoi": meta["aoi"], "period_before": meta["period_before"], "period_after": meta["period_after"],
                 "model_versions": meta["models"], "labels_csv": labels_path.name,
+                "sheet_id": meta.get("sheet_id"), "rf_model_sha256": meta.get("rf_model_sha256"),
                 "method": "stratified estimators, Stehman (2014) / Olofsson et al. (2014); F1 CI by stratified bootstrap"})
     out = points_path.parent / f"reference_{meta['aoi']}.json"
     out.write_text(json.dumps(res, indent=1), encoding="utf-8")
