@@ -1,12 +1,13 @@
-# Challenge 4 deliverables (Zaamin district; Bostanlyk to follow)
+# Challenge 4 deliverables (Zaamin and Bostanlyk districts)
 
-Copied from `data/results/challenge4/<district>/` by `ml/tools/package_c4_outputs.py` on 2026-12-05 16:41 UTC. Pipeline code: commit `a44d4fb` (recorded by each run at its start, `ml/pipeline/` clean; unchanged up to the commit of this folder). Method, accuracy and limitations: `docs/validation.md`, section Challenge 4.
+Copied from `data/results/challenge4/<district>/` by `ml/tools/package_c4_outputs.py` on 2026-12-05 17:35 UTC. Pipeline code: commit `349ff22`, `a44d4fb` (recorded by each run at its start, `ml/pipeline/` clean; unchanged up to the commit of this folder). Method, accuracy and limitations: `docs/validation.md`, section Challenge 4.
 
-Total size 21.9 MB (PNG 20.6, GeoTIFF 1.2, GeoJSON 0.1, CSV/JSON 0.0 MB) (README not counted). Within the 50 MB limit. GeoTIFFs copied as produced (already DEFLATE-compressed and tiled).
+Total size 81.6 MB (PNG 76.5, GeoTIFF 4.0, GeoJSON 0.9, CSV/JSON 0.2 MB) (README not counted). Over the 50 MB limit; nothing was left out. GeoTIFFs copied as produced (already DEFLATE-compressed and tiled).
 
 | District | Run finished (UTC) | Pairs | FIRMS checked | Roads checked | dNDVI normalised | Files |
 |---|---|---|---|---|---|---|
 | zaamin | 2026-12-05T15:04:34Z | all | True | True | True | 30 |
+| bostanlyk | 2026-12-05T17:04:20Z | all | True | True | True | 30 |
 
 ## Files (per district folder)
 
