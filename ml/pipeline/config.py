@@ -307,7 +307,7 @@ C4_TILE_M = 10_000.0
 C4_MIN_PATCH_CHOICES = (0.1, 0.5)
 C4_CONTROL_AOI = "uz_control_ugam"
 C4_CONTROL_FP_LIMIT_HA = 1.0
-C4_MIN_PATCH_HA: float | None = None  # set from the rule above once the control run exists
+C4_MIN_PATCH_HA: float | None = 0.5  # rule applied 2026-12-05: control maps 2.11 ha at 0.1 ha (>= 1 ha) -> 0.5 ha
 # Map layers of a district are downsampled so that the longer side has at most this
 # many pixels (RGB: block mean; loss: block max, so small patches stay visible).
 C4_LAYER_MAX_PX = 4096
