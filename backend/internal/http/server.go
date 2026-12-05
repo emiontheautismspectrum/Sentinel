@@ -73,11 +73,18 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
+	// Encode first: a value JSON cannot represent (NaN, Inf) must become a 500, not a 200 with an empty body.
+	body, err := json.Marshal(v)
+	if err != nil {
+		slog.Error("encode json", "err", err)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":{"code":"internal","message":"internal error"}}` + "\n"))
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	if err := json.NewEncoder(w).Encode(v); err != nil {
-		slog.Error("write json", "err", err)
-	}
+	_, _ = w.Write(append(body, '\n'))
 }
 
 // writeError sends the unified error format {"error":{"code","message"}}.

@@ -20,6 +20,7 @@ import psycopg
 import redis
 
 import causes
+import scenes
 from pipeline import config, run
 from pipeline.errors import PipelineError
 
@@ -89,7 +90,7 @@ def claim(conn: psycopg.Connection, job_id: str) -> dict | None:
             """UPDATE analysis_job j SET status = 'running', started_at = now()
                FROM aoi a
                WHERE j.id = %s AND j.status = 'queued' AND a.id = j.aoi_id
-               RETURNING j.source,
+               RETURNING j.source, j.aoi_id,
                          to_char(lower(j.period_before), 'YYYY-MM-DD') || '/' || to_char(upper(j.period_before) - 1, 'YYYY-MM-DD'),
                          to_char(lower(j.period_after),  'YYYY-MM-DD') || '/' || to_char(upper(j.period_after)  - 1, 'YYYY-MM-DD'),
                          ST_AsGeoJSON(a.geom)""",
@@ -97,7 +98,8 @@ def claim(conn: psycopg.Connection, job_id: str) -> dict | None:
         ).fetchone()
     if row is None:
         return None
-    return {"source": row[0], "before": row[1], "after": row[2], "geometry": json.loads(row[3])}
+    return {"source": row[0], "aoi_id": str(row[1]), "before": row[2], "after": row[3],
+            "geometry": json.loads(row[4])}
 
 
 def fail(conn: psycopg.Connection, job_id: str, message: str) -> None:
@@ -171,6 +173,64 @@ def save_result(conn: psycopg.Connection, job_id: str, out_dir: Path, job: dict)
         )
 
 
+def save_scenes(conn: psycopg.Connection, job: dict) -> list[str]:
+    """NDVI time series + preview/NDVI-map images of every usable date; returns warnings.
+
+    Reuses the cached downloads of the run that just finished. Optional: a failure here never
+    fails the analysis, it only leaves the time series of the area as it was.
+    """
+    from pipeline import aoi as aoi_mod
+    from pipeline.period import Period
+    from datetime import date as _date
+
+    aoi_id = job["aoi_id"]
+    out_dir = config.RESULTS_DIR / "scenes" / aoi_id
+    try:
+        with tempfile.TemporaryDirectory(prefix="aoi-") as tmp:
+            path = Path(tmp) / "aoi.geojson"
+            path.write_text(json.dumps({"type": "Feature", "properties": {"name": f"scenes_{aoi_id[:8]}"},
+                                        "geometry": job["geometry"]}), encoding="utf-8")
+            area = aoi_mod.load_aoi(path)
+        mask = area.mask()
+        rows: list[dict] = []
+        for label in (job["before"], job["after"]):
+            a, b = (_date.fromisoformat(x) for x in label.split("/"))
+            period = Period(a, b)
+            if job["source"] == "copernicus":
+                from pipeline.sources.copernicus import fetch_scenes
+
+                stack = fetch_scenes(area, period, non_interactive=True)
+            else:
+                from pipeline.sources.local_files import fetch_scenes as fetch_local
+                from pipeline.sources.local_files import parse_local_offset
+
+                stack = fetch_local(area, period, config.INPUTS_DIR,
+                                    local_offset=parse_local_offset(LOCAL_OFFSET), offset_flag="--local-offset")
+            rows += scenes.analyze(stack, mask, out_dir, f"/layers/scenes/{aoi_id}")
+        with conn.transaction():
+            for r in rows:
+                conn.execute(
+                    """INSERT INTO scene (aoi_id, date, cloud_pct, ndvi_mean, preview, ndvi_map, bounds)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb)
+                       ON CONFLICT (aoi_id, date) DO UPDATE SET cloud_pct = EXCLUDED.cloud_pct,
+                         ndvi_mean = EXCLUDED.ndvi_mean, preview = EXCLUDED.preview,
+                         ndvi_map = EXCLUDED.ndvi_map, bounds = EXCLUDED.bounds""",
+                    (aoi_id, r["date"], r["cloud_pct"], r["ndvi_mean"], r["preview"], r["ndvi_map"],
+                     json.dumps(r["bounds"])),
+                )
+                if r["ndvi_mean"] is not None:
+                    conn.execute(
+                        """INSERT INTO ndvi_timeseries (aoi_id, date, ndvi) VALUES (%s, %s, %s)
+                           ON CONFLICT (aoi_id, date) DO UPDATE SET ndvi = EXCLUDED.ndvi""",
+                        (aoi_id, r["date"], r["ndvi_mean"]),
+                    )
+        log.info("job scenes: %d dates saved for area %s", len(rows), aoi_id)
+        return []
+    except Exception as exc:  # noqa: BLE001 - optional step
+        log.exception("saving scenes failed")
+        return [f"NDVI time series was not updated ({exc.__class__.__name__}: {exc})."]
+
+
 def process(conn: psycopg.Connection, job_id: str) -> None:
     job = claim(conn, job_id)
     if job is None:
@@ -183,6 +243,10 @@ def process(conn: psycopg.Connection, job_id: str) -> None:
         if set_progress(conn, job_id, 98, "Saving results"):
             raise Cancelled()
         save_result(conn, job_id, out_dir, job)
+        scene_warnings = save_scenes(conn, job)
+        if scene_warnings:
+            conn.execute("UPDATE analysis_result SET warnings = warnings || %s::jsonb WHERE job_id = %s",
+                         (json.dumps(scene_warnings), job_id))
         conn.execute("UPDATE analysis_job SET progress = 100, stage = 'Done' WHERE id = %s", (job_id,))
         log.info("job %s done", job_id)
     except Cancelled:
