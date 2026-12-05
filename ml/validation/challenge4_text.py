@@ -151,7 +151,7 @@ def _district_section(load, d: str) -> str:
     walls = [j["wall_s"] for js in run["openeo"]["per_year"].values() for j in js if j.get("wall_s")]
     wall_txt = f"{min(walls) / 60:.1f}-{max(walls) / 60:.1f} min per job" if walls else "n/a"
     lines.append(f"Run: pairs = {run['pairs']}, min patch {run['min_patch_ha']} ha, {run['openeo']['jobs']} openEO "
-                 f"jobs ({wall_txt}, two at a time), {run['openeo']['credits']} credits; local processing of the last "
+                 f"jobs incl. the dry-run calibration tile ({wall_txt}, two at a time), {run['openeo']['credits']} credits; local processing of the last "
                  f"(re)run {(t['total_s'] - t.get('composites_s', 0)) / 60:.1f} min. "
                  + ("Only the 2018->2025 pair was run (the annual series is over the time limit), so no loss is "
                     "dated. " if run["pairs"] == "period" else "")
@@ -199,7 +199,7 @@ def _district_section(load, d: str) -> str:
             rows.append([p["pair"], f"{p['hansen_years'][0]}-{p['hansen_years'][1]}", p["forest_mask"],
                          p["domain_ha"], p["pipeline_loss_ha"], p["hansen_loss_ha"], _f(s["precision"]),
                          _f(s["recall"]), _f(s["f1"]), _f(tl["precision"]), _f(tl["recall"]), _f(tl["f1"])])
-        lines += ["", f"Agreement with Hansen GFC {acc['hansen_version']} (reference, not ground truth):", "",
+        lines += ["", f"Agreement with Hansen {acc['hansen_version']} (reference, not ground truth):", "",
                   _table(["Pair", "Hansen years", "Mask", "Domain, ha", "Loss in pair mask, ha", "Loss Hansen, ha",
                           "Strict P", "Strict R", "Strict F1", "30 m P", "30 m R", "30 m F1"], rows)]
     return "\n".join(lines)
@@ -225,7 +225,8 @@ def _manual_section(load, zaamin_ref: Path | None) -> str:
     sheets = sorted(config.LABEL_SHEET_DIR.glob("c4_bostanlyk_*/points_*.json")) or         sorted(config.LABEL_SHEET_DIR.glob("c4_uz_demo_bostanliq_*/points_*.json"))
     if sheets:
         m = load(sheets[-1])
-        where = ("the Bostanlyk district run" if m.get("area_kind") == "district" else
+        where = ("the Bostanlyk district run (points spread over the whole forest domain)"
+                 if m.get("area_kind") == "district" else
                  f"the `{m.get('area')}` AOI (16 km2 inside the Bostanlyk district, run `{m.get('run')}`; the "
                  "district run was not started, see the estimate above)")
         lines += ["", f"Bostanlyk: a new sheet `{sheets[-1].parent.name}` from {where}: {len(m['points'])} points, "
@@ -266,6 +267,20 @@ LIMITS = """### Limitations (Challenge 4)
   low-severity fires are likely labelled degradation or logging.
 - **Tree cover outside forest.** WorldCover "tree cover" includes orchards, shelterbelts and trees in villages in
   the irrigated plains; loss there is mapped like forest loss (see the land-cover context per district).
+- **What the largest polygons are (runs of 2026-12-05).** A look at the RGB layers (40 m) around the five largest
+  polygons of each district, not a validation sample and not counted anywhere: in Bostanlyk two are tree rows in
+  a river valley next to fields, two are inside towns and one is a site with new buildings in the mountains; in
+  Zaamin three are on dark (shaded) mountain slopes in the national park (labelled degradation, low confidence;
+  real thinning, drought or illumination cannot be told apart at this scale) and two are trees in villages. Most
+  mapped loss is therefore tree loss, but much of it is not loss of forest stands, and the agreement with Hansen
+  (trees > 5 m) is low, especially in Bostanlyk.
+- **Fire rule and construction.** dNBR rises whenever vegetation gives way to bare soil or buildings, so trees
+  replaced by construction can be labelled fire (three of the five largest Bostanlyk polygons). The rule was fixed
+  before the runs and is not changed here; FIRMS hotspots would help to confirm real fires.
+- **Brighter 2025 composite.** Median B02 over tree cover is higher in 2025 than in 2018 in every area run (see the
+  plausibility tables; about +0.01). Whether this is atmosphere (dust, haze) or processing (2018 = Collection 1
+  reprocessing, 2025 = current processing) was not determined; it can push dark forest pixels over the dNDVI
+  threshold in the 2018->2025 pair.
 - **Archa (open juniper) under-detection.** Loss is only searched inside WorldCover tree cover; global masks miss
   much open juniper woodland (see the check above), so loss there is missed.
 - **Terrain shadows** on steep north-facing slopes are not corrected (no DEM illumination mask); different sun

@@ -166,13 +166,19 @@ def label_sheet(name: str, n: int, seed: int = config.RANDOM_SEED, pair_id: str 
     half = int(round(config.LABEL_CHIP_M / config.PIXEL_SIZE_M / 2))
     scale = max(1, config.LABEL_CHIP_PX // (2 * half + 1))
     names = list(config.S2_SPECTRAL_BANDS)
-    cache: dict = {}
+    from collections import OrderedDict
+
+    cache: OrderedDict = OrderedDict()  # a few tiles only: a district tile is about 24 MB per year
 
     def tile_bands(year, t):
         key = (year, t.tile_id)
-        if key not in cache:
+        if key in cache:
+            cache.move_to_end(key)
+        else:
             b, _ = read_tile(comps[year], t, g)
             cache[key] = b
+            while len(cache) > 8:
+                cache.popitem(last=False)
         return cache[key]
 
     def window(year, r, c):
@@ -189,7 +195,8 @@ def label_sheet(name: str, n: int, seed: int = config.RANDOM_SEED, pair_id: str 
                     b[nm][rr0 - t.row0:rr1 - t.row0, cc0 - t.col0:cc1 - t.col0]
         return out_w
 
-    wins = {(s, r, c): (window(pair.before, r, c), window(pair.after, r, c)) for s, r, c in drawn}
+    wins = {(s, r, c): (window(pair.before, r, c), window(pair.after, r, c))
+            for s, r, c in sorted(drawn, key=lambda d: (d[1] // 1000, d[2] // 1000))}
     # one stretch for both dates over all chips (forest-dominated windows)
     lim = {}
     for b in tuple(dict.fromkeys(TRUE_COLOUR + FALSE_COLOUR)):
@@ -222,7 +229,8 @@ def label_sheet(name: str, n: int, seed: int = config.RANDOM_SEED, pair_id: str 
         "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "seed": seed, "sheet_id": sheet_id,
         "models": {"threshold": config.MODEL_VERSION}, "min_patch_ha": meta["key"]["min_patch_ha"],
         "domain": f"{prep.area.kind} forest domain & WorldCover {pair.mask_year} tree cover & NDVI valid in both years",
-        "pair_choice": "annual pair with the largest mapped loss area (own map, no reference data used)",
+        "pair_choice": (f"given ({pair.pair_id}; the run holds {len(pairs)} pair(s))" if pair_id else
+                        "annual pair with the largest mapped loss area (own map, no reference data used)"),
         "pixel_size_m": config.PIXEL_SIZE_M,
         "strata_rule": "predicted_loss = threshold loss of the pair after the minimum patch filter; "
                        "predicted_no_loss = rest of the domain",
