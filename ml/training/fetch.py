@@ -571,7 +571,8 @@ def reverify_split(split: str, root: Path = config.UKR_DIR, until: float | None 
 
                     with MemoryFile(data) as m1, m1.open() as s1, \
                             MemoryFile((root / n).read_bytes()) as m2, m2.open() as s2:
-                        same = bool(np.array_equal(s1.read(), s2.read(), equal_nan=True))
+                        same = (bool(np.array_equal(s1.read(), s2.read(), equal_nan=True))
+                                and s1.transform == s2.transform and s1.crs == s2.crs)
                 todo[n] = same
                 if not same:
                     _write(root / "_reverified" / n, data)
@@ -686,7 +687,9 @@ def main(argv: list[str] | None = None) -> int:
         after = datetime.fromisoformat(args.written_after).timestamp() if args.written_after else None
         res = reverify_split(args.reverify, until=_deadline(args.until) if args.until else None, written_after=after,
                              labels_only=args.labels_only)
-        return 0 if not res["images_different"] and not res["labels_different"] else 3
+        if res["images_different"] or res["labels_different"]:
+            return 3
+        return 4 if res["images_not_reached"] or res["labels_not_reached"] or res["stopped"] else 0
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
     for noisy in ("urllib3", "rasterio"):

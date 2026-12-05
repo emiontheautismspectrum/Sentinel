@@ -86,11 +86,12 @@ def _ci(est: float | None, var: float | None, z: float) -> list[float] | None:
 
 
 def _f1(p: float | None, r: float | None) -> float | None:
-    # Undefined only when neither precision nor recall is: a model that maps no loss
-    # (precision undefined) while there is reference loss has recall 0 and F1 0.
-    if p is None and r is None:
+    # Undefined when there is no reference loss (recall undefined): such a bootstrap
+    # resample says nothing about either model and is skipped. A model that maps no
+    # loss (precision undefined) while there is reference loss has recall 0 and F1 0.
+    if r is None:
         return None
-    if p is None or r is None or p + r == 0:
+    if p is None or p + r == 0:
         return 0.0
     return 2 * p * r / (p + r)
 
