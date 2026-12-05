@@ -17,6 +17,15 @@ elsewhere (the plan is the Ukraine forest-change dataset).
 | `uz_control_ugam.geojson` | stable-forest control | `491c593b04eef024` |
 | `uz_negative_syrdarya.geojson` | forest mask check | `0752513016e46fea` |
 
+**Exception (2026-12-05, owner's Challenge 4 brief).** The minimum patch of the
+Challenge 4 district product (`python -m pipeline.challenge`) is chosen between two
+pre-set values, 0.1 and 0.5 ha, by a rule written down before the run
+(`config.C4_MIN_PATCH_*`): if `uz_control_ugam` maps under 1 ha of loss at 0.1 ha
+(July-August, 2018-2025), 0.1 ha, otherwise 0.5 ha. The owner asked for this rule, so
+for that one parameter of that product `uz_control_ugam` is no longer untouched.
+`uz_demo_bostanliq` is run at both values only to report the effect. The dNDVI
+threshold and everything in `threshold_v1` stay as frozen above.
+
 ## Level 2: Central Asia (added 2026-12-04)
 
 Frozen on **2026-12-04**, before any model was run on them. Found by

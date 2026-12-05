@@ -130,7 +130,9 @@ def hansen_eval(name: str, kind: str = "district", aoi: Path | None = None) -> d
 
 
 # --------------------------------------------------------------------------- label sheet
-def label_sheet(name: str, n: int, seed: int = config.RANDOM_SEED, pair_id: str | None = None) -> dict:
+def label_sheet(name: str, n: int, seed: int = config.RANDOM_SEED, pair_id: str | None = None,
+                aoi: Path | None = None) -> dict:
+    """Blank stratified sheet for the run folder `name` (a district, or an --aoi run with `aoi`)."""
     sys.path.insert(0, str(config.ML_DIR / "tools"))
     from make_label_sheet import FALSE_COLOUR, TRUE_COLOUR, _png, allocate, build_html, draw_points, rgb_chip
 
@@ -141,7 +143,7 @@ def label_sheet(name: str, n: int, seed: int = config.RANDOM_SEED, pair_id: str 
     out = _run_dir(name)
     pairs, meta = _pairs(out)
     season = tuple(meta["key"]["season"])
-    prep = prepare(*area_path(district=name))
+    prep = prepare(*(area_path(district=name) if aoi is None else area_path(aoi=aoi)))
     g = prep.area.grid
     loss, dec = _read(out / "pairs_loss.tif"), _read(out / "pairs_decidable.tif")
     annual = [p for p in pairs if p.kind == "annual"]
@@ -204,17 +206,18 @@ def label_sheet(name: str, n: int, seed: int = config.RANDOM_SEED, pair_id: str 
         chips[pid] = {k: _png(rgb_chip(arr, names, lim, half, half, half, combo), scale)
                       for k, arr, combo in (("before", wb, TRUE_COLOUR), ("after", wa, TRUE_COLOUR),
                                             ("before_fc", wb, FALSE_COLOUR), ("after_fc", wa, FALSE_COLOUR))}
-    sheet_name = f"c4_{name}_{pair.pair_id}"
+    sheet_name = f"c4_{prep.area.name}_{pair.pair_id}"
     out_dir = config.LABEL_SHEET_DIR / sheet_name
     out_dir.mkdir(parents=True, exist_ok=True)
     bp, ap = season_period(pair.before, season).label, season_period(pair.after, season).label
     where = json.dumps([[p["id"], p["lon"], p["lat"]] for p in points])
     sheet_id = f"{seed}_{n}_{bp}_{ap}_" + hashlib.sha256(where.encode()).hexdigest()[:16]
     meta_out = {
-        "aoi": sheet_name, "district": name, "pair": pair.pair_id, "period_before": bp, "period_after": ap,
+        "aoi": sheet_name, "area": prep.area.name, "area_kind": prep.area.kind, "run": name,
+        "pair": pair.pair_id, "period_before": bp, "period_after": ap,
         "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "seed": seed, "sheet_id": sheet_id,
         "models": {"threshold": config.MODEL_VERSION}, "min_patch_ha": meta["key"]["min_patch_ha"],
-        "domain": f"district forest domain & WorldCover {pair.mask_year} tree cover & NDVI valid in both years",
+        "domain": f"{prep.area.kind} forest domain & WorldCover {pair.mask_year} tree cover & NDVI valid in both years",
         "pair_choice": "annual pair with the largest mapped loss area (own map, no reference data used)",
         "pixel_size_m": config.PIXEL_SIZE_M,
         "strata_rule": "predicted_loss = threshold loss of the pair after the minimum patch filter; "
@@ -264,7 +267,9 @@ def main(argv=None) -> int:
     h.add_argument("--run", help="results subfolder of an --aoi run (e.g. aoi_uz_control_ugam)")
     h.add_argument("--aoi", type=Path, help="AOI file of that run")
     s = sub.add_parser("label-sheet")
-    s.add_argument("--district", choices=config.C4_DISTRICTS, required=True)
+    s.add_argument("--district", choices=config.C4_DISTRICTS)
+    s.add_argument("--run", help="results subfolder of an --aoi run (e.g. patch_0.1_uz_demo_bostanliq)")
+    s.add_argument("--aoi", type=Path, help="AOI file of that run")
     s.add_argument("--n", type=int, default=60)
     s.add_argument("--pair", default=None, help="pair id such as 2022_2023 (default: largest mapped loss)")
     rp = sub.add_parser("report")
@@ -287,7 +292,9 @@ def main(argv=None) -> int:
                           f"{_f(s_['precision'])}/{_f(s_['recall'])}/{_f(s_['f1'])}  30 m P/R/F1 "
                           f"{_f(t_['precision'])}/{_f(t_['recall'])}/{_f(t_['f1'])}")
         elif a.cmd == "label-sheet":
-            r = label_sheet(a.district, a.n, pair_id=a.pair)
+            if bool(a.district) == bool(a.run) or bool(a.run) != bool(a.aoi):
+                ap.error("label-sheet needs --district, or --run with --aoi")
+            r = label_sheet(a.district or a.run, a.n, pair_id=a.pair, aoi=a.aoi)
             print(f"sheet in {r['dir']} (pair {r['pair']}): strata pixels {r['stratum_pixels']}, points {r['allocation']}")
         else:
             update(zaamin_ref=a.zaamin_reference)

@@ -158,15 +158,19 @@ def _manual_section(load, zaamin_ref: Path | None) -> str:
             "see Level 1 above). This is an AOI of 16 km2 inside the Zaamin district, not the district.")
     else:
         lines.append("Zaamin Level 1 result file not found; see the Level 1 section above.")
-    sheets = sorted(config.LABEL_SHEET_DIR.glob("c4_bostanlyk_*/points_*.json"))
+    sheets = sorted(config.LABEL_SHEET_DIR.glob("c4_bostanlyk_*/points_*.json")) or         sorted(config.LABEL_SHEET_DIR.glob("c4_uz_demo_bostanliq_*/points_*.json"))
     if sheets:
         m = load(sheets[-1])
-        lines += ["", f"Bostanlyk: a new sheet `{sheets[-1].parent.name}` ({len(m['points'])} points, strata "
-                      f"{m['allocation']}, pair {m['period_before']} vs {m['period_after']}, July-August composites, "
-                      f"pair chosen as {m['pair_choice']}). **Not labelled yet**; no Bostanlyk precision or recall "
-                      "exists. Open the HTML sheet, label, Export CSV, then run `python -m validation.reference_points`."]
+        where = ("the Bostanlyk district run" if m.get("area_kind") == "district" else
+                 f"the `{m.get('area')}` AOI (16 km2 inside the Bostanlyk district, run `{m.get('run')}`; the "
+                 "district run was not started, see the estimate above)")
+        lines += ["", f"Bostanlyk: a new sheet `{sheets[-1].parent.name}` from {where}: {len(m['points'])} points, "
+                      f"strata {m['allocation']}, pair {m['period_before']} vs {m['period_after']}, July-August "
+                      f"composites, min patch {m['min_patch_ha']} ha, pair chosen as {m['pair_choice']}. "
+                      "**Not labelled yet**; no Bostanlyk precision or recall exists. Open the HTML sheet, label, "
+                      "Export CSV, then run `python -m validation.reference_points`."]
     else:
-        lines += ["", "Bostanlyk: no label sheet yet (needs a district run)."]
+        lines += ["", "Bostanlyk: no label sheet yet."]
     return "\n".join(lines)
 
 
