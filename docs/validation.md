@@ -252,6 +252,8 @@ Note on `ca_kazakhstan_1`: the Hansen 2023 loss (436 ha in the domain) is not vi
 
 ### Level 1: Uzbekistan, manually labelled reference points
 
+`uz_test_zaamin`: threshold precision 1.000 [0.926, 1.000] on the 48 labelled points it maps as loss (against labels that are not independent of an AI interpreter, see the labelling note below). Recall is poorly constrained, 1.000 [0.185, 1.000]: the predicted-loss stratum (10.3 ha) is a single obvious 2022 burn, mapped as 4 adjacent patches within about 1 km, so every loss point in the sample comes from one event; no reference loss was found among the 50 points of the predicted_no_loss stratum (63,468 pixels), so the sample cannot say how much loss the model misses. F1 inherits this, so the F1 values below are not a headline measure for this AOI. RF maps loss at none of the points (recall 0.000 [0.000, 0.074]), so the F1 difference cannot favour it.
+
 | AOI | Model | Precision [95% CI] | Recall [95% CI] | F1 [95% CI] | Points |
 |---|---|---|---|---|---|
 | `uz_test_zaamin` | threshold | 1.000 [0.926, 1.000] | 1.000 [0.185, 1.000] | 1.000 [1.000, 1.000] | 98 used, 2 unsure, 0 unlabelled |
@@ -269,6 +271,31 @@ Degenerate intervals (read these with care):
 - `uz_test_zaamin` rf recall: degenerate (estimate 0): Wilson interval with n = 48 points
 - `uz_test_zaamin` rf f1: zero width: every resample gives 0
 - `uz_test_zaamin` rf - threshold F1: zero width: every resample gives -1
+
+#### Labelling of `uz_test_zaamin`
+
+**Limitation.** Two interpreters labelled the sheet independently: Emi (human), Claude (AI). The second interpreter, Claude, is an AI, not a human. Before labelling it saw the first two records of `points_uz_test_zaamin.json` (P001 and P002, both in the predicted_no_loss stratum, with their stratum and both models' predictions); it labelled the other 98 points blind to strata and model outputs. The disagreements were adjudicated by Claude itself (`labels_uz_test_zaamin.csv`, reasons in `label_review_uz_test_zaamin.csv`), so the final labels are not independent of interpreter 2.
+
+Agreement, Emi (human) vs Claude (AI) (counts over the 100 sample points, 50 in predicted_loss, 50 in predicted_no_loss, not weighted by area): the same label on 63; both decided (loss or no_loss) on 65, agreeing on 62 (95%), Cohen's kappa 0.90; unsure: Emi (human) 30, Claude (AI) 5. Decided disagreements: P001, P003, P017. Of the points Claude (AI) saw before labelling, P001 is one of these disagreements.
+
+| Emi (human) \ Claude (AI) | loss | no_loss | unsure | empty |
+|---|---|---|---|---|
+| loss | 37 | 3 | 4 | 0 |
+| no_loss | 0 | 25 | 0 | 0 |
+| unsure | 7 | 22 | 1 | 0 |
+| empty | 1 | 0 | 0 | 0 |
+
+Final labels (`labels_uz_test_zaamin.csv`, adjudicated by Claude (AI)): the same as Emi (human)'s on 66 of 100 points, Claude (AI)'s on 97 of 100 points.
+
+Labels by stratum (loss / no_loss / unsure / empty):
+
+| Labels | predicted_loss | predicted_no_loss |
+|---|---|---|
+| Claude (AI) | 45 / 0 / 5 / 0 | 0 / 50 / 0 / 0 |
+| Emi (human) | 41 / 0 / 8 / 1 | 3 / 25 / 22 / 0 |
+| final | 48 / 0 / 2 / 0 | 0 / 50 / 0 / 0 |
+
+Decided labels that agree with the stratum, that is with the models' map (here the threshold map, because RF maps loss at none of the points): Claude (AI) 95 of 95, Emi (human) 66 of 69, final 98 of 98.
 
 - `uz_demo_namangan` (2023-06-01/2023-08-31 vs 2024-06-01/2024-08-31): sheet with 100 points generated ({'predicted_loss': 50, 'predicted_no_loss': 50}), labels pending
 
@@ -315,4 +342,5 @@ Impurity importances favour features that are correlated with each other (the th
   Uzbekistan: WorldCover 2021 tree cover, which includes open woodland and orchards.
 - **Small samples.** Level 2 has 4 AOIs in 2 countries (Kazakhstan, Kyrgyzstan; none in Tajikistan, see HOLDOUT.md). Level 1 has 100 points in `uz_test_zaamin`, 100 points in `uz_demo_namangan`. Level 1 confidence intervals are wide; a difference between the models inside
   them is not evidence that one is better.
+- **Level 1 labels of `uz_test_zaamin` are not independent of an AI interpreter.** The second interpreter, Claude, is an AI, not a human. Before labelling it saw the first two records of `points_uz_test_zaamin.json` (P001 and P002, both in the predicted_no_loss stratum, with their stratum and both models' predictions); it labelled the other 98 points blind to strata and model outputs. The disagreements were adjudicated by Claude itself (`labels_uz_test_zaamin.csv`, reasons in `label_review_uz_test_zaamin.csv`), so the final labels are not independent of interpreter 2. Precision there is measured against these labels; recall is poorly constrained (see Level 1).
 <!-- STAGE2:END -->

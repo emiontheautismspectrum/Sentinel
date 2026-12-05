@@ -424,7 +424,13 @@ intervals (Wilson score intervals for precision, recall and the loss share, with
 the effective sample size of the stratified estimate; bootstrap for F1), excluding
 "unsure" points (and counting them). Degenerate intervals (an estimate of 0 or 1,
 no design variance, an empty denominator, a zero-width bootstrap) are flagged in
-`ci_notes` and listed in the report.
+`ci_notes` and listed in the report. When two or more interpreters' own files
+`<name>_labels_<aoi>.csv` sit next to the sheet, the report adds their agreement
+(identical labels, and on the points both decided the share agreeing and Cohen's
+kappa, as sample counts) and each interpreter's labels by stratum. Who labelled a
+sheet, what they saw and who adjudicated is recorded in `LEVEL1_NOTES` in
+`training/report.py` and printed as a limitation. For `uz_test_zaamin` the second
+interpreter and the adjudicator was Claude (AI).
 
 ## Deviations from the brief
 
