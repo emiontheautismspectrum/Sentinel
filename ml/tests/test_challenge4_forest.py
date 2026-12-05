@@ -1,5 +1,7 @@
 """Stage-4 forest mask: union of WorldCover 2020/2021 before 2021 and the forest-context filter."""
 
+import json
+
 import numpy as np
 import pytest
 
@@ -69,3 +71,89 @@ def test_mask_effect_and_radiometry_modules_import():
 
     assert c4_mask_effect.REMOVED_IF_INSIDE_BELOW == 0.5
     assert c4_radiometry.PER_TILE > 0
+
+
+# ---- review fixes ------------------------------------------------------------------------
+def _key(filter_on, min_patch=0.5, forest_mask=True):
+    k = {"season": ["07-01", "08-31"], "min_patch_ha": min_patch, "version": 3, "jobs": ["j1"]}
+    if forest_mask:
+        k["forest_mask"] = {"union_before_2021": True, "filter": filter_on, "min_patch_ha": 5.0, "connectivity": 8,
+                            "farm_dist_m": 30.0, "farm_classes": [40, 50]}
+    return k
+
+
+def test_run_mask_sets_and_restores(tmp_path, monkeypatch):
+    from validation import challenge4 as c4
+
+    monkeypatch.setattr(config, "C4_RESULTS_DIR", tmp_path)
+    for name, key in (("old", _key(None, forest_mask=False)), ("nf", _key(False))):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "series_meta.json").write_text(json.dumps({"key": key, "pairs": []}))
+    before = {k: getattr(config, k) for k in c4.MASK_SWITCHES}
+    with c4.run_mask("old"):
+        assert config.C4_MASK_UNION_BEFORE_2021 is False and config.C4_FOREST_FILTER is False
+        assert config.baseline_mask_years(2018) == (2020,)
+    assert {k: getattr(config, k) for k in c4.MASK_SWITCHES} == before
+    with pytest.raises(RuntimeError):
+        with c4.run_mask("nf"):
+            assert config.C4_FOREST_FILTER is False and config.C4_MASK_UNION_BEFORE_2021 is True
+            raise RuntimeError("boom")
+    assert {k: getattr(config, k) for k in c4.MASK_SWITCHES} == before
+
+
+def test_check_common_refuses_other_runs():
+    from pipeline.errors import PipelineError
+    from validation.challenge4 import check_common
+
+    main = {"key": _key(True), "pairs": [{"idx": 0}]}
+    check_common(main, {"key": _key(False), "pairs": [{"idx": 0}]}, "a", "b")  # only the filter differs
+    for other in ({"key": _key(None, forest_mask=False), "pairs": [{"idx": 0}]},  # stage-3 run
+                  {"key": _key(True), "pairs": [{"idx": 0}]},  # filtered run
+                  {"key": _key(False, min_patch=0.1), "pairs": [{"idx": 0}]},  # other patch size
+                  {"key": _key(False), "pairs": [{"idx": 1}]}):  # other pairs
+        with pytest.raises(PipelineError):
+            check_common(main, other, "a", "b")
+
+
+def test_no_filter_run_cannot_use_default_folder():
+    from pipeline.challenge import parse_args
+
+    for argv in (["--district", "zaamin", "--no-forest-filter"],
+                 ["--district", "zaamin", "--no-forest-filter", "--out-name", "zaamin"],
+                 ["--aoi", "x/uz_demo.geojson", "--no-forest-filter", "--out-name", "aoi_uz_demo"]):
+        with pytest.raises(SystemExit):
+            parse_args(argv + ["--min-patch-ha", "0.5"])
+    assert parse_args(["--district", "zaamin", "--no-forest-filter", "--out-name", "zaamin_nofilter",
+                       "--min-patch-ha", "0.5"]).no_forest_filter
+
+
+def test_means_skip_nan_per_value():
+    from pipeline.c4.dating import Pair
+    from pipeline.c4.outputs import _means
+    from pipeline.c4.series import Series
+
+    ids = np.array([[1, 1, 0], [2, 0, 0]])
+    flat = np.array([0, 1, 3])
+    vals = (flat, np.array([-0.4, -0.6, -0.3], np.float32), np.array([np.nan, 0.2, 0.1], np.float32),
+            np.array([0.1, np.nan, np.nan], np.float32))
+    pair = Pair(0, 2018, 2019, "annual")
+    s = Series([pair], np.zeros((2, 3), np.uint16), np.zeros((2, 3), np.uint16), np.zeros((2, 3), np.uint16),
+               0.5, -0.2, {0: vals})
+    dv, nv, nb = _means(ids, 2, np.array([-1, 0, 0], np.int16), s)
+    assert dv[1] == pytest.approx(-0.5) and nv[1] == pytest.approx(0.2) and nb[1] == pytest.approx(0.1)
+    assert nv[2] == pytest.approx(0.1) and np.isnan(nb[2])
+
+
+def test_radiometry_verdict_uses_level_and_baselines(monkeypatch, tmp_path):
+    from validation import challenge4_text as ct
+
+    rows = [{"year": y, "cached_tiles": 1, "tiles_of_area": 1, "B02": b, "B04": 0.07, "B08": 0.28, "NDVI": 0.6,
+             "median_clear_obs": 20.0, "l2a_baselines": {bl: 20}}
+            for y, b, bl in ((2020, 0.039, "05.00"), (2021, 0.047, "05.00"), (2022, 0.039, "05.10"))]
+    data = {"uz_control_ugam": {"stable_forest_ha": 900.0, "rows": rows}}
+    load = lambda p: data.get(p.stem) if p.parent.name == "radiometry" else None  # noqa: E731
+    txt = ct._radiometry_section(load)
+    assert "none (all years are 04.00 or later)" in txt and "BOA offset is removed in every year" in txt
+    assert "0.0080 in B02" in txt
+    rows[2]["B02"] = 0.14
+    assert "must be checked" in ct._radiometry_section(load)

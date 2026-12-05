@@ -9,8 +9,10 @@ hansen: for every pair of a finished run (data/results/challenge4/<name>/) the p
 loss mask (after the minimum patch filter) is compared with Hansen GFC v1.13 loss
 years from the midpoint year of the 'before' composite to the midpoint year of the
 'after' composite (pipeline.reference.hansen.label_years; July-August Y-1 vs Y ->
-Hansen years Y-1..Y), inside the pair's forest mask (WorldCover 2020 or 2021 by the
-baseline rule) and the domain, where NDVI exists in both years. Strict pixel
+Hansen years Y-1..Y), inside the pair's forest mask (the mask the run used, read from
+its series_meta.json: stage 4 = WorldCover 2020 + 2021 union before 2021, 2021 later,
+with the forest-context filter unless --no-forest-filter; stage 3 = WorldCover 2020 or
+2021, no filter) and the domain, where NDVI exists in both years. Strict pixel
 precision / recall / F1 and the 30 m tolerant ones (pipeline.metrics, computed per
 10 km tile with a halo, so it equals the whole-area result). Hansen is a reference,
 not ground truth: 30 m, trees > 5 m, its own errors.
@@ -24,6 +26,7 @@ tools/make_label_sheet.py. Nobody has labelled it; labels are for the owner.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import math
@@ -53,17 +56,54 @@ def _read(path: Path) -> np.ndarray:
         return src.read(1)
 
 
+MASK_SWITCHES = ("C4_MASK_UNION_BEFORE_2021", "C4_FOREST_FILTER", "C4_FOREST_MIN_PATCH_HA",
+                 "C4_FOREST_CONNECTIVITY", "C4_FOREST_FARM_DIST_M", "C4_FOREST_FARM_CLASSES")
+
+
+def mask_switches(key: dict) -> dict:
+    """config values of the forest mask a run used, from its series key."""
+    fm = key.get("forest_mask")
+    if fm is None:  # runs before stage 4: WorldCover 2020 alone before 2021, no filter
+        return {"C4_MASK_UNION_BEFORE_2021": False, "C4_FOREST_FILTER": False}
+    return {"C4_MASK_UNION_BEFORE_2021": fm["union_before_2021"], "C4_FOREST_FILTER": fm["filter"],
+            "C4_FOREST_MIN_PATCH_HA": fm["min_patch_ha"], "C4_FOREST_CONNECTIVITY": fm["connectivity"],
+            "C4_FOREST_FARM_DIST_M": fm["farm_dist_m"], "C4_FOREST_FARM_CLASSES": tuple(fm["farm_classes"])}
+
+
+@contextlib.contextmanager
+def run_mask(name: str):
+    """Set the forest-mask config of run `name` for the block; restore the previous values after it."""
+    meta = json.loads((_run_dir(name) / "series_meta.json").read_text(encoding="utf-8"))
+    saved = {k: getattr(config, k) for k in MASK_SWITCHES}
+    try:
+        for k, v in mask_switches(meta["key"]).items():
+            setattr(config, k, v)
+        yield meta
+    finally:
+        for k, v in saved.items():
+            setattr(config, k, v)
+
+
 def _pairs(out: Path):
-    """Pairs and series meta of a run; also sets the forest-mask switches the run used."""
+    """Pairs and series meta of a run (call inside run_mask for its forest mask)."""
     from pipeline.c4.dating import Pair
 
     meta = json.loads((out / "series_meta.json").read_text(encoding="utf-8"))
-    fm = meta["key"].get("forest_mask")
-    if fm is None:  # runs before stage 4: WorldCover 2020 alone before 2021, no filter
-        config.C4_MASK_UNION_BEFORE_2021, config.C4_FOREST_FILTER = False, False
-    else:
-        config.C4_MASK_UNION_BEFORE_2021, config.C4_FOREST_FILTER = fm["union_before_2021"], fm["filter"]
     return [Pair(**p) for p in meta["pairs"]], meta
+
+
+def check_common(meta: dict, meta_c: dict, name: str, other: str) -> None:
+    """`other` must be the same run as `name` except for the forest-context filter (off in `other`)."""
+    fa, fb = meta["key"].get("forest_mask"), meta_c["key"].get("forest_mask")
+    if fb is None or fb.get("filter", True):
+        raise PipelineError(f"{other} is not a stage-4 --no-forest-filter run")
+    if fa is None:
+        raise PipelineError(f"{name} is not a stage-4 run")
+    ka, kb = json.loads(json.dumps(meta["key"])), json.loads(json.dumps(meta_c["key"]))
+    ka["forest_mask"]["filter"] = kb["forest_mask"]["filter"] = None
+    diff = sorted(k for k in set(ka) | set(kb) if ka.get(k) != kb.get(k))
+    if diff or meta["pairs"] != meta_c["pairs"]:
+        raise PipelineError(f"{other} differs from {name} in more than the filter: {diff or ['pairs']}")
 
 
 def tolerant_tiled(pred: np.ndarray, ref: np.ndarray, domain: np.ndarray, tiles, pixel_m: float,
@@ -96,6 +136,12 @@ def tolerant_tiled(pred: np.ndarray, ref: np.ndarray, domain: np.ndarray, tiles,
 
 def hansen_eval(name: str, kind: str = "district", aoi: Path | None = None, district: str | None = None,
                 common_with: str | None = None) -> dict:
+    with run_mask(name):
+        return _hansen_eval(name, kind, aoi, district, common_with)
+
+
+def _hansen_eval(name: str, kind: str = "district", aoi: Path | None = None, district: str | None = None,
+                 common_with: str | None = None) -> dict:
     """Hansen agreement of the run folder `name` per pair, on the run's own domain.
 
     common_with: another run of the same area and pairs made with --no-forest-filter; each
@@ -115,10 +161,7 @@ def hansen_eval(name: str, kind: str = "district", aoi: Path | None = None, dist
     dec_c = None
     if common_with:
         meta_c = json.loads((_run_dir(common_with) / "series_meta.json").read_text(encoding="utf-8"))
-        if meta_c["pairs"] != meta["pairs"]:
-            raise PipelineError(f"{common_with} has other pairs than {name}")
-        if (meta_c["key"].get("forest_mask") or {}).get("filter", False):
-            raise PipelineError(f"{common_with} is not a --no-forest-filter run")
+        check_common(meta, meta_c, name, common_with)
         dec_c = _read(_run_dir(common_with) / "pairs_decidable.tif")
     prep = prepare(path, kind)
     g = prep.area.grid
@@ -167,6 +210,12 @@ def hansen_eval(name: str, kind: str = "district", aoi: Path | None = None, dist
 # --------------------------------------------------------------------------- label sheet
 def label_sheet(name: str, n: int, seed: int = config.RANDOM_SEED, pair_id: str | None = None,
                 aoi: Path | None = None) -> dict:
+    with run_mask(name):
+        return _label_sheet(name, n, seed, pair_id, aoi)
+
+
+def _label_sheet(name: str, n: int, seed: int = config.RANDOM_SEED, pair_id: str | None = None,
+                 aoi: Path | None = None) -> dict:
     """Blank stratified sheet for the run folder `name` (a district, or an --aoi run with `aoi`)."""
     sys.path.insert(0, str(config.ML_DIR / "tools"))
     from make_label_sheet import FALSE_COLOUR, TRUE_COLOUR, _png, allocate, build_html, draw_points, rgb_chip

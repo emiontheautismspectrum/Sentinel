@@ -45,11 +45,18 @@ fire; no threshold fitted to any data):
 - mean_dndbi = mean of NDBI_after - NDBI_before, NDBI = (B11 - B08) / (B11 + B08)
   (Zha et al. 2003; positive = more bare soil / built surface).
 - construction_signal = mean_dndbi >= CONSTRUCTION_DNDBI_MIN (0.10) AND an OSM road
-  within LOGGING_ROAD_MAX_M (200 m). None (unknown) when OSM was not checked or NDBI is
-  missing.
+  within LOGGING_ROAD_MAX_M (200 m). False when NDBI rose by less than 0.10 (whatever
+  the roads); None (unknown) when NDBI is missing, or when it rose enough but OSM was
+  not checked.
 - Rule 0 (before rule 1): construction_signal and no FIRMS hotspot (none found, or
-  FIRMS not checked) -> logging, evidence starts with "clearing/construction",
-  confidence medium. It is not fire whatever dNBR says.
+  FIRMS not checked) -> logging, evidence starts with "clearing/construction". It is
+  not fire whatever dNBR says. Confidence medium when FIRMS was checked and found no
+  hotspot, low when FIRMS was not checked (a missed hotspot would make it fire; same
+  principle as degradation). [Confidence and the False case were set after the
+  stage-4 code review, before any district output with these rules.]
+- Note: NDBI = -NDMI, so a burn (dNBR >= 0.27, NIR down and SWIR up) usually also
+  raises NDBI; without FIRMS a burned patch next to a road or track is labelled
+  clearing/construction. The report counts these cases (dNBR >= 0.27 among them).
 - fire confidence: medium or high needs a FIRMS hotspot. high = hotspot and
   (dNBR >= 0.27 or dNBR >= 0.66); medium = hotspot and dNBR >= 0.10; low = hotspot
   with weak dNBR, or dNBR >= 0.27 without any hotspot (FIRMS found none or was not
@@ -86,9 +93,13 @@ class Cause:
 
 def construction_signal(mean_dndbi: float | None, road_distance_m: float | None) -> bool | None:
     """NDBI rose by >= CONSTRUCTION_DNDBI_MIN and a road lies within LOGGING_ROAD_MAX_M; None if unknown."""
-    if road_distance_m is None or mean_dndbi is None or math.isnan(mean_dndbi):
+    if mean_dndbi is None or math.isnan(mean_dndbi):
         return None
-    return bool(mean_dndbi >= CONSTRUCTION_DNDBI_MIN and road_distance_m <= LOGGING_ROAD_MAX_M)
+    if mean_dndbi < CONSTRUCTION_DNDBI_MIN:
+        return False
+    if road_distance_m is None:
+        return None
+    return bool(road_distance_m <= LOGGING_ROAD_MAX_M)
 
 
 def polsby_popper(geom: BaseGeometry) -> float:
@@ -126,7 +137,7 @@ def classify(
     if cs and hot == 0:
         parts = ["clearing/construction", dndbi_txt, roads_txt + f"<={LOGGING_ROAD_MAX_M:.0f} m",
                  f"dNBR {_fmt(dnbr)}", f"dNDVI {_fmt(mean_dndvi)}", firms_txt]
-        return Cause("logging", "medium", "; ".join(parts), cs)
+        return Cause("logging", "medium" if firms_checked else "low", "; ".join(parts), cs)
 
     if dnbr_fire or hot >= 1:
         parts = [f"dNBR {_fmt(dnbr)}" + (f">={FIRE_DNBR_MIN}" if dnbr_fire else f"<{FIRE_DNBR_MIN}"), firms_txt,

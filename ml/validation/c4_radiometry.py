@@ -4,13 +4,14 @@ r"""Radiometric consistency of the yearly July-August composites (Challenge 4).
     python -m validation.c4_radiometry --aoi ml/aois/uz_control_ugam.geojson
 
 For every cached year: the median B02, B04, B08 and NDVI over stable forest (tree in
-both WorldCover 2020 and 2021 masks after the forest-context filter, inside the
-processing domain, with a clear observation), from up to 5000 random pixels per tile
-(fixed seed). Plus the Sentinel-2 L2A processing baselines of the scenes behind each
-year (CDSE STAC, scenes with cloud cover <= the pipeline's limit over the area), to
-see whether a step lines up with a baseline change: 04.00 (25 Jan 2022) added the BOA
-offset of -1000 DN, which a backend that did not remove it would show as about +0.1 in
-B02. Nothing is rescaled. Writes radiometry.json under data/results/challenge4/radiometry/.
+WorldCover 2020 AND 2021, inside both filtered forest masks and the processing domain,
+with a clear observation), from up to 5000 random pixels per tile (fixed seed). Plus
+the Sentinel-2 L2A processing baselines of the scenes behind each year (CDSE STAC,
+scenes with cloud cover <= the pipeline's limit over the area). Baseline 04.00 (25 Jan
+2022) added the BOA offset of -1000 DN; every baseline from 04.00 on carries it, also
+the 05.00 reprocessing of older years (Collection 1). A backend that did not remove it
+would show about +0.1 in every band in those years: B02 over forest would be 0.1 or
+more instead of about 0.04. Nothing is rescaled. Writes radiometry.json under data/results/challenge4/radiometry/.
 """
 
 from __future__ import annotations
@@ -33,16 +34,18 @@ PER_TILE = 5000
 
 
 def _baselines(bbox_wgs, year: int, season) -> dict:
-    """Count of L2A scenes per processing baseline (CDSE STAC); {} if the catalogue cannot be read."""
+    """Count of L2A scenes per processing baseline (CDSE STAC); {"error": ...} if the catalogue cannot be read."""
     w, s, e, n = bbox_wgs
     body = {"collections": ["sentinel-2-l2a"], "bbox": [w, s, e, n],
             "datetime": f"{year}-{season[0]}T00:00:00Z/{year}-{season[1]}T23:59:59Z",
             "limit": 200, "query": {"eo:cloud_cover": {"lte": config.S2_MAX_SCENE_CLOUD_COVER}}}
+    head = {"User-Agent": "sentinel-c4-validation"}
     counts: collections.Counter = collections.Counter()
-    url, payload = STAC_URL, body
+    method, url, payload = "POST", STAC_URL, body
     try:
         for _ in range(20):
-            r = requests.post(url, json=payload, timeout=60, headers={"User-Agent": "sentinel-c4-validation"})
+            r = (requests.post(url, json=payload, timeout=60, headers=head) if method == "POST"
+                 else requests.get(url, timeout=60, headers=head))
             r.raise_for_status()
             d = r.json()
             for f in d.get("features", []):
@@ -51,7 +54,8 @@ def _baselines(bbox_wgs, year: int, season) -> dict:
             nxt = next((lk for lk in d.get("links", []) if lk.get("rel") == "next"), None)
             if not nxt:
                 break
-            url, payload = nxt["href"], nxt.get("body") or payload
+            method = str(nxt.get("method", "GET")).upper()
+            url, payload = nxt["href"], (nxt.get("body") or payload) if method == "POST" else None
     except (requests.RequestException, ValueError) as exc:
         return {"error": exc.__class__.__name__}
     return dict(sorted(counts.items()))
@@ -64,7 +68,9 @@ def radiometry(path: Path, kind: str, season=config.C4_SEASON) -> dict:
 
     prep = prepare(path, kind)
     g = prep.area.grid
-    stable = prep.forest(2020) & prep.forest(2021) & prep.domain
+    tree = config.WORLDCOVER_TREE_CLASS
+    stable = (prep.forest(2020) & prep.forest(2021) & (prep.worldcover[2020] == tree)
+              & (prep.worldcover[2021] == tree) & prep.domain)
     rng = np.random.default_rng(config.RANDOM_SEED)
     rows = []
     for y in range(config.C4_YEARS[0], config.C4_YEARS[1] + 1):
@@ -93,8 +99,11 @@ def radiometry(path: Path, kind: str, season=config.C4_SEASON) -> dict:
         row = {"year": y, "cached_tiles": len(tiles), "tiles_of_area": len(prep.tiles),
                "pixels": int(sum(a.size for a in acc["B02"]))}
         for k, v in acc.items():
-            row[k] = round(float(np.nanmedian(np.concatenate(v))), 4) if v else None
-        row["median_clear_obs"] = float(np.median(np.concatenate(n_obs))) if n_obs else None
+            vals = np.concatenate(v) if v else np.zeros(0)
+            vals = vals[np.isfinite(vals)]
+            row[k] = round(float(np.median(vals)), 4) if vals.size else None
+        obs = np.concatenate(n_obs) if n_obs else np.zeros(0)
+        row["median_clear_obs"] = float(np.median(obs)) if obs.size else None
         row["l2a_baselines"] = _baselines(prep.area.geometry_wgs84.bounds, y, season)
         rows.append(row)
     out = {"area": prep.area.name, "kind": kind, "season": list(season),

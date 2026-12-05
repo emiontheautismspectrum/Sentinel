@@ -76,8 +76,11 @@ def parse_args(argv=None) -> argparse.Namespace:
         p.error("no default minimum patch size yet (config.C4_MIN_PATCH_HA); pass --min-patch-ha")
     if a.dry_run and a.aoi is not None:
         p.error("--dry-run estimates a district; use it with --district")
-    if a.no_forest_filter and not a.out_name:
-        p.error("--no-forest-filter needs --out-name (it must not overwrite the main results)")
+    if a.no_forest_filter:
+        defaults = set(config.C4_DISTRICTS) | ({f"aoi_{Path(a.aoi).stem}", Path(a.aoi).stem} if a.aoi else set())
+        if not a.out_name or a.out_name in defaults:
+            p.error("--no-forest-filter needs its own --out-name, not a default results folder "
+                    "(it must not overwrite the main results)")
     if a.district == "all" and a.out_name:
         p.error("--out-name needs a single district (with 'all' both would write to one folder)")
     return a
@@ -338,6 +341,12 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
     t_start = time.perf_counter()
     timings = {}
     out = config.C4_RESULTS_DIR / out_name
+    old = out / "series_meta.json"
+    if old.exists():
+        fm = json.loads(old.read_text(encoding="utf-8"))["key"].get("forest_mask")
+        if fm is not None and bool(fm.get("filter")) != bool(config.C4_FOREST_FILTER):
+            raise PipelineError(f"{out} holds a run {'with' if fm.get('filter') else 'without'} the forest-context "
+                                "filter; refusing to overwrite it with the other kind (use another --out-name)")
     out.mkdir(parents=True, exist_ok=True)
     if kind == "district" and not args.allow_long:
         dr = config.C4_RESULTS_DIR / Path(path).stem / "dry_run.json"  # the dry run writes to <district>/
@@ -463,7 +472,8 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
     if not hotspots.checked:
         warnings.append(f"Fire hotspots not checked ({hotspots.note}): presumed causes rely on dNBR only.")
     if not roads.checked:
-        warnings.append(f"Roads not checked ({roads.note}): the logging rule used the shape condition only.")
+        warnings.append(f"Roads not checked ({roads.note}): the logging rule used the shape condition only, and "
+                        "the construction signal is unknown (null) wherever NDBI rose by 0.10 or more.")
     notes = [
         "presumed_cause is a rule-based guess from spectral change, shape, roads and fire hotspots; no field data.",
         "Loss year = after-year of the first July-August pair with loss; month is not dated.",
@@ -527,8 +537,16 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    saved_filter = config.C4_FOREST_FILTER
     if args.no_forest_filter:
         config.C4_FOREST_FILTER = False
+    try:
+        return _main(args)
+    finally:
+        config.C4_FOREST_FILTER = saved_filter
+
+
+def _main(args) -> int:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S")
     for noisy in ("openeo", "rasterio", "fiona", "pyogrio"):

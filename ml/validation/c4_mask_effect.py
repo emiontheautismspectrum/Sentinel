@@ -4,7 +4,10 @@ r"""Effect of the stage-4 forest mask (union + forest-context filter), from Worl
     python -m validation.c4_mask_effect --aoi ml/aois/uz_demo_namangan.geojson
 
 For each area and each mask (pairs before 2021, pairs from 2021): tree cover before
-the filter, forest after it, and what each condition removes. For districts with
+the filter, forest after it, and what each condition removes. Also the tree cover of
+WorldCover 2020 that WorldCover 2021 maps as cropland or built-up: the union rule
+removes it (and 30 m around it) from the mask of pairs before 2021, so conversion of
+forest to fields or buildings caught by WorldCover 2021 is not searched. For districts with
 stage-3 results in data/results/challenge4/_stage3/<district>/, also the stage-3
 2018->2025 polygons the filter removes: a polygon counts as removed when less than
 half of its pixels are in the new baseline mask (pairs before 2021); the five largest
@@ -56,13 +59,16 @@ def effect(path: Path, kind: str, stage3: Path | None = None) -> dict:
         far = ~near_farm(farm_cover(wcs), config.C4_FOREST_FARM_DIST_M, g.pixel_size)
         t, f = tree & a, prep.forest(key)
         out["masks"]["before_2021" if key == 2020 else "from_2021"] = {
-            "worldcover_years": list(years), "wc2020_only_tree_ha": _ha((prep.worldcover[2020] == 10) & a, px_ha),
+            "worldcover_years": list(years), "wc2020_tree_ha": _ha((prep.worldcover[2020] == 10) & a, px_ha),
             "tree_cover_ha": _ha(t, px_ha), "forest_ha": _ha(f, px_ha),
             "kept_percent": round(100 * float(f.sum()) / max(int(t.sum()), 1), 1),
             "removed_small_patch_only_ha": _ha(t & ~big & far, px_ha),
             "removed_near_farm_only_ha": _ha(t & big & ~far, px_ha),
             "removed_both_ha": _ha(t & ~big & ~far, px_ha),
         }
+    wc20, wc21 = prep.worldcover[2020], prep.worldcover[2021]
+    out["tree2020_farm2021_ha"] = _ha((wc20 == config.WORLDCOVER_TREE_CLASS) & np.isin(wc21, config.C4_FOREST_FARM_CLASSES)
+                                      & a, px_ha)
     if stage3 is not None and stage3.exists():
         gj = json.loads(stage3.read_text(encoding="utf-8"))
         to_utm = Transformer.from_crs("EPSG:4326", f"EPSG:{g.epsg}", always_xy=True).transform
@@ -107,6 +113,7 @@ def main(argv=None) -> int:
                 print(f"{r['area']} {k}: tree cover {m['tree_cover_ha']} ha -> forest {m['forest_ha']} ha "
                       f"({m['kept_percent']}% kept; removed: small patch {m['removed_small_patch_only_ha']}, near "
                       f"farm {m['removed_near_farm_only_ha']}, both {m['removed_both_ha']} ha)")
+            print(f"  WorldCover 2020 tree mapped as cropland/built-up in 2021: {r['tree2020_farm2021_ha']} ha")
             s = r.get("stage3_polygons")
             if s:
                 print(f"  stage-3 polygons removed: {s['removed']} of {s['polygons']} ({s['removed_ha']} of "

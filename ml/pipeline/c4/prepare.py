@@ -35,7 +35,8 @@ class Prepared:
         from .forest import forest_context
 
         years = config.baseline_mask_years(mask_key)
-        k = (years, config.C4_FOREST_FILTER)
+        k = (years, config.C4_FOREST_FILTER, config.C4_FOREST_MIN_PATCH_HA, config.C4_FOREST_CONNECTIVITY,
+             config.C4_FOREST_FARM_DIST_M, tuple(config.C4_FOREST_FARM_CLASSES))
         if k not in self._masks:
             tree, forest = forest_context([self.worldcover[y] for y in years], self.area.grid.pixel_size)
             self._masks[k] = (tree & self.area_mask, forest & self.area_mask)

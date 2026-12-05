@@ -1,8 +1,10 @@
 """Challenge 4 deliverables of one study area, in data/results/challenge4/<name>/.
 
-- tree_cover_<name>.tif   uint8, band 1 = baseline forest mask (WorldCover 2020, used
-                           for pairs starting before 2021), band 2 = WorldCover 2021;
-                           1 tree cover, 0 not, 255 outside the area. UTM 42N, 10 m.
+- tree_cover_<name>.tif   uint8, band 1 = forest mask of pairs starting before 2021
+                           (WorldCover 2020 + 2021 union, forest-context filter), band 2
+                           = forest mask of pairs from 2021 (WorldCover 2021, filter),
+                           band 3 = the 2020 + 2021 tree cover before the filter;
+                           1 forest / tree cover, 0 not, 255 outside the area. UTM 42N, 10 m.
 - loss_year_<name>.tif    uint16: 2019..2025 = year of first detection, 1 = undated
                            (only in the long pair), 0 = no loss, 255 = no data.
 - loss_<name>.geojson     one feature per connected region of one loss year (dated
@@ -56,18 +58,20 @@ FEATURE_FIELDS = {  # name -> allowed JSON types
     "firms_count": (int, type(None)), "firms_checked": (bool,), "roads_checked": (bool,),
     "mean_dndbi": (float, int, type(None)), "construction_signal": (bool, type(None)),
 }
+OPTIONAL_FIELDS = ("mean_dndbi", "construction_signal")  # added in stage 4; older files lack them
 DATING_VALUES = ("annual", "undated", "majority_of_annual")
 YEAR_COLOURS = [(255, 237, 160), (254, 217, 118), (254, 178, 76), (253, 141, 60), (252, 78, 42), (227, 26, 28),
                 (177, 0, 38), (128, 0, 38), (90, 0, 50)]
 
 
 def feature_errors(feat: dict) -> list[str]:
-    """Schema check of one loss feature (all fields present, JSON types)."""
+    """Schema check of one loss feature (all fields present except OPTIONAL_FIELDS, JSON types)."""
     errs = []
     props = feat.get("properties") or {}
     for k, types in FEATURE_FIELDS.items():
         if k not in props:
-            errs.append(f"missing {k}")
+            if k not in OPTIONAL_FIELDS:
+                errs.append(f"missing {k}")
         elif not isinstance(props[k], types) or (isinstance(props[k], bool) and bool not in types):
             errs.append(f"{k} has type {type(props[k]).__name__}")
     if props.get("dating") not in DATING_VALUES:
@@ -247,10 +251,11 @@ def write_rasters(out: Path, prep: Prepared, lossyear: np.ndarray, name: str) ->
     p2 = write_geotiff(out / f"loss_year_{name}.tif", [lossyear], g, names=["loss_year"], nodata=config.C4_LOSSYEAR_NODATA,
                        tags={"crs": tags["crs"], "resolution_m": tags["resolution_m"],
                              "values": "2019..2025 year of first detection (after year of the first annual July-August "
-                                       "pair with loss); 1 undated (only in the long pair); 0 no loss; 255 no data "
-                                       "(outside the area, or tree cover of either WorldCover map that no pair "
-                                       "assessed: no clear observation in both years, or tree only in WorldCover "
-                                       "2021 when no pair starting in 2021 or later ran)"})
+                                       "pair with loss); 1 undated (only in the long pair); 0 no loss, also tree "
+                                       "cover removed by the forest-context filter; 255 no data (outside the area, "
+                                       "or a pixel of either forest mask that no pair assessed: no clear observation "
+                                       "in both years, or in the from-2021 mask only when no pair starting in 2021 "
+                                       "or later ran)"})
     return {"tree_cover": p1, "loss_year": p2}
 
 

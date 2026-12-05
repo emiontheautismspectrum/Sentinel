@@ -105,6 +105,7 @@ def test_construction_signal_rule():
     assert cause.construction_signal(0.20, 250.0) is False
     assert cause.construction_signal(0.20, float("inf")) is False  # no road found
     assert cause.construction_signal(0.20, None) is None  # roads not checked
+    assert cause.construction_signal(0.05, None) is False  # NDBI rule already fails
     assert cause.construction_signal(None, 50.0) is None
     assert cause.construction_signal(float("nan"), 50.0) is None
 
@@ -115,6 +116,7 @@ def test_construction_overrides_fire_without_hotspot():
     assert c.cause_evidence.startswith("clearing/construction")
     c = cause.classify(-0.5, 0.45, 0.2, firms_count=None, road_distance_m=80, mean_dndbi=0.15)  # FIRMS unchecked
     assert c.presumed_cause == "logging" and "FIRMS not checked" in c.cause_evidence
+    assert c.cause_confidence == "low"
 
 
 def test_construction_with_hotspot_stays_fire():
@@ -133,5 +135,7 @@ def test_no_construction_signal_keeps_old_rules():
     assert c.presumed_cause == "degradation" and c.construction_signal is False
     c = cause.classify(-0.5, 0.45, 0.2, firms_count=0, road_distance_m=None, mean_dndbi=0.3)  # roads unchecked
     assert c.presumed_cause == "fire" and c.construction_signal is None and c.cause_confidence == "low"
+    c = cause.classify(-0.5, None, 0.2, firms_count=1, road_distance_m=80, mean_dndbi=0.3)  # hotspot, dNBR missing
+    assert c.presumed_cause == "fire" and c.cause_confidence == "low"
     c = cause.classify(-0.5, 0.1, 0.5, firms_count=0, road_distance_m=1000, mean_dndbi=None)
     assert c.presumed_cause == "logging" and c.construction_signal is None
