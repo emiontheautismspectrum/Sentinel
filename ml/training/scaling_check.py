@@ -103,8 +103,9 @@ def cdse_values(aoi: str, results: Path = config.RESULTS_DIR) -> dict | None:
 
 
 def median_ratios(ds: dict, cdse: dict) -> dict:
-    """CDSE median / dataset median, per run and band."""
-    return {run: {k: round(c[k]["median"] / ds[k]["median"], 3) if ds[k]["median"] else None
+    """CDSE median / dataset median, per run and band (6 significant digits, so a DN-scale
+    mismatch of x10000 does not round to 0)."""
+    return {run: {k: float(f"{c[k]['median'] / ds[k]['median']:.6g}") if ds[k]["median"] else None
                   for k in config.S2_SPECTRAL_BANDS} for run, c in cdse.items()}
 
 

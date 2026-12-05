@@ -214,7 +214,7 @@ The dataset's own index channels differ from indices recomputed from its bands (
 | threshold_v1 | 47721 | 4056 | 123714 | 1951707 | 0.940 |
 | rf_v1 | 94893 | 14322 | 76542 | 1941441 | 0.957 |
 
-Distance to the nearest train tile (tile centres, on the ground; a tile is about 1.6 km across): val median 10.7 km, 2 of 50 val tiles within 2 km (next to a train tile), 23 within 10 km, 0 overlapping one; test at least 48 km (median 150 km). The RF probability threshold and the val metrics above were chosen and measured on tiles that are often neighbours of training tiles, so they are optimistic for new places; the test tiles lie in other parts of the country. Source: the tiles' georeferencing (`data/ukraine/<split>/A/`).
+Distance to the nearest train tile (tile centres, on the ground; a tile is about 1.6 km across): val median 10.7 km, 2 of 50 val tiles within 2 km (next to a train tile), 23 within 10 km, 0 overlapping one; test at least 48 km (median 150 km). The RF probability threshold and the val metrics above come from tiles much closer to the training tiles than the test tiles are; with spatially correlated landscapes that can make them optimistic for new places (not measured here). Source: the tiles' georeferencing (`data/ukraine/<split>/A/`).
 
 ### Level 2: Central Asia (Kyrgyzstan, Kazakhstan; Hansen reference)
 
@@ -233,7 +233,7 @@ Distance to the nearest train tile (tile centres, on the ground; a tile is about
 
 Pixel metrics inside the domain AOI & WorldCover 2021 tree cover & model decidable, after the 0.5 ha patch filter; Hansen label = loss years from the midpoint year of 'before' to the midpoint year of 'after'; tolerance 30 m. Pooled = counts summed over AOIs. Source: `data/results/<aoi>__<model>/metrics.json`.
 
-Mean over AOIs (each AOI counts once; the pooled row is dominated by the AOIs with the most Hansen loss): threshold F1 strict 0.011, tolerant 0.039; rf F1 strict 0.173, tolerant 0.221.
+Mean over AOIs (each AOI counts once, over the AOIs where both models have that F1; the pooled row is dominated by the AOIs with the most Hansen loss): threshold F1 strict 0.011, tolerant 0.039; rf F1 strict 0.173, tolerant 0.221.
 
 Level 2 rule: RF is better only if its strict and tolerant F1 are higher on the pooled counts (yes), as the mean over AOIs (yes) and on a majority of the AOIs (no: RF higher on 1 of 4, `ca_kazakhstan_2`; threshold higher on 1, `ca_kyrgyzstan_1`; neither on 2, `ca_kazakhstan_1`, `ca_kyrgyzstan_2`). The majority condition was added at the stage 2 review, after these results were known; it only makes the rule stricter (pooled and mean alone would read "better").
 

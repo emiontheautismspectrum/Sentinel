@@ -506,6 +506,9 @@ no design variance, an empty denominator, a zero-width bootstrap) are flagged in
   larger, when R is 0 or 1, or when V is 0 (NCHS rule; Parker et al. 2017). The
   stage 2 review replaced the normal-approximation intervals (R +- 1.96 sqrt(V)),
   which give [1, 1] for an all-correct sample, before any Level 1 label existed.
+  A stratum without any reference loss point adds nothing to recall's variance
+  although the models may miss loss there, so recall's lower end is lowered to
+  allow for the Wilson upper bound of loss in such a stratum (flagged).
 - **Level 2 rule, made stricter after the results**: RF counts as better on Level 2
   only if its strict and tolerant F1 are higher on the pooled counts, as the mean
   over AOIs, and on a majority of the AOIs. The majority condition was added at the

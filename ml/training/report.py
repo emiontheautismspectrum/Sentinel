@@ -110,23 +110,27 @@ def tile_distances(root: Path = config.UKR_DIR) -> dict | None:
         man = _load(root / f"manifest_{s}.json")
         if not man or not man["tiles"]:
             return None
-        rows = []
+        rows, crss = [], set()
         for t in man["tiles"]:
             path = root / t["before"]
             if not path.exists():
                 return None
             with rasterio.open(path) as src:
-                b, crs = src.bounds, src.crs
+                b = src.bounds
+                crss.add(src.crs.to_string())
             rows.append((b.left, b.bottom, b.right, b.top))
+        if len(crss) != 1 or (tiles and crss != {tiles["train"][3]}):
+            return None  # one grid for all tiles, or the boxes cannot be compared
+        crs = crss.pop()
         box = np.array(rows)
         to_ll = Transformer.from_crs(crs, 4326, always_xy=True)
         cx, cy = (box[:, 0] + box[:, 2]) / 2, (box[:, 1] + box[:, 3]) / 2
         left, right = np.c_[to_ll.transform(box[:, 0], cy)], np.c_[to_ll.transform(box[:, 2], cy)]
-        tiles[s] = (box, np.c_[to_ll.transform(cx, cy)], ground_km(left, right).diagonal())
-    tr_box, tr_ll, tr_w = tiles["train"]
+        tiles[s] = (box, np.c_[to_ll.transform(cx, cy)], ground_km(left, right).diagonal(), crs)
+    tr_box, tr_ll, tr_w, _ = tiles["train"]
     out = {"tile_km": float(np.median(tr_w))}
     for s in ("val", "test"):
-        box, ll, _ = tiles[s]
+        box, ll, _, _ = tiles[s]
         near = ground_km(ll, tr_ll).min(axis=1)
         # Overlap in the tiles' own (projected) grid: the boxes intersect.
         ov = ((box[:, None, 0] < tr_box[None, :, 2]) & (tr_box[None, :, 0] < box[:, None, 2])
@@ -196,6 +200,8 @@ def section_scaling() -> str:
     out = ["### Reflectance scaling: dataset tiles vs our CDSE composites", ""]
     if sc is None:
         return "\n".join(out + ["Not run yet (`python -m training.scaling_check`)."])
+    if not sc.get("cdse"):
+        return "\n".join(out + [f"Verdict: **{sc['verdict']}**."])
     ratios = sc.get("median_ratio_cdse_to_dataset")
     if not ratios:
         return "\n".join(out + ["Stale: `scaling_check.json` predates the six-band check; re-run "
@@ -212,8 +218,16 @@ def section_scaling() -> str:
                      f"{st['B04']['pixels']:,}"])
     out.append(_table(("Source", *(f"{k} p5 / median / p95" for k in stats), "Pixels"), rows))
     out += ["", "Median ratio, CDSE composite / dataset tiles:", "",
-            _table(("CDSE composite", *bands), [[f"`{run}`", *(_f(r[k]) for k in bands)] for run, r in ratios.items()])]
-    flat = [(r[k], k, run) for run, r in ratios.items() for k in bands if r[k] is not None]
+            _table(("CDSE composite", *bands),
+                   [[f"`{run}`", *("n/a" if r[k] is None else f"{r[k]:.3f}" if r[k] >= 0.01 else f"{r[k]:.2e}" for k in bands)]
+                    for run, r in ratios.items()])]
+    rule = (f"criterion: every band's median ratio within 1/3..3 and the medians of "
+            f"{', '.join(config.OFFSET_DETECT_BANDS)} within 0.1")
+    flat = [(r[k], k, run) for run, r in ratios.items() for k in bands if r[k]]
+    if sc["verdict"] != "no gross scaling error" or not flat:
+        return "\n".join(out + ["", f"Verdict: **{sc['verdict']}** ({rule}); stage 2 results that feed CDSE "
+                                    "composites to the RF are not valid until this is explained."])
+    # Computed only after the verdict: a real mismatch can give ratios of 0 (DN vs reflectance).
     far = max(flat, key=lambda t: max(t[0], 1 / t[0]))
     dark = max(abs(sc["cdse"][run][k]["median"] - sc["dataset"][k]["median"])
                for run in sc["cdse"] for k in config.OFFSET_DETECT_BANDS)
@@ -221,11 +235,6 @@ def section_scaling() -> str:
     lo = min(ratios[run][k] for run in ratios for k in brighter) if brighter else None
     hi = max(ratios[run][k] for run in ratios for k in brighter) if brighter else None
     idx = sc["dataset_index_channels_vs_recomputed"]
-    rule = (f"criterion: every band's median ratio within 1/3..3 and the medians of "
-            f"{', '.join(config.OFFSET_DETECT_BANDS)} within 0.1")
-    if sc["verdict"] != "no gross scaling error":
-        return "\n".join(out + ["", f"Verdict: **{sc['verdict']}** ({rule}); stage 2 results that feed CDSE "
-                                    "composites to the RF are not valid until this is explained."])
     out += ["", f"Verdict: **{sc['verdict']}** ({rule}). This rules out a "
             "gross scaling error: a DN or percent scale would differ by x100 or more, and a missed BOA offset "
             f"would add about 0.1 to the dark visible bands ({', '.join(config.OFFSET_DETECT_BANDS)}), whose "
@@ -281,10 +290,11 @@ def section_l3(rf_meta: dict | None) -> tuple[str, bool | None]:
         out += ["", f"Distance to the nearest train tile (tile centres, on the ground; a tile is about "
                 f"{dist['tile_km']:.1f} km across): val median {v['median']:.1f} km, {v['within_2km']} of {v['n']} "
                 f"val tiles within 2 km (next to a train tile), {v['within_10km']} within 10 km, {v['overlap']} "
-                f"overlapping one; test at least {t['min']:.0f} km (median {t['median']:.0f} km). The RF probability "
-                "threshold and the val metrics above were chosen and measured on tiles that are often neighbours "
-                "of training tiles, so they are optimistic for new places; the test tiles lie in other parts of "
-                "the country. Source: the tiles' georeferencing (`data/ukraine/<split>/A/`)."]
+                f"overlapping one; test at least {t['min']:.0f} km (median {t['median']:.0f} km)."
+                + (" The RF probability threshold and the val metrics above come from tiles much closer to the "
+                   "training tiles than the test tiles are; with spatially correlated landscapes that can make them "
+                   "optimistic for new places (not measured here)." if v["median"] < t["min"] else "")
+                + " Source: the tiles' georeferencing (`data/ukraine/<split>/A/`)."]
     better = _better(models[names[1]]["filtered"], models[names[0]]["filtered"]) if len(names) == 2 else None
     return "\n".join(out), better
 
@@ -349,15 +359,15 @@ def section_l2(rf_version: str) -> tuple[str, bool | None]:
     pooled = {m: sum_counts([r for _, r in res[m]]) for m in MODELS if res[m]}
     for m, p in pooled.items():
         rows.append(["**all AOIs pooled**", "", "", "", "", *_metric_row(m, p)])
-    macro = {m: {k: _mean([r[k]["f1"] for _, r in res[m]]) for k in ("strict", "tolerant")} for m in MODELS if res[m]}
+    macro = paired_means(res)
     out.append(_table(("AOI", "Before", "After", "Hansen loss, ha", "Predicted loss, ha") + HEAD, rows))
     out += ["", "Pixel metrics inside the domain AOI & WorldCover 2021 tree cover & model decidable, after the "
             f"{config.MIN_PATCH_HA} ha patch filter; Hansen label = loss years from the midpoint year of 'before' to "
             f"the midpoint year of 'after'; tolerance {config.TOLERANCE_M:g} m. Pooled = counts summed over AOIs. "
             "Source: `data/results/<aoi>__<model>/metrics.json`."]
     if macro:
-        out += ["", "Mean over AOIs (each AOI counts once; the pooled row is dominated by the AOIs with the most "
-                "Hansen loss): " + "; ".join(f"{m} F1 strict {_f(v['strict'])}, tolerant {_f(v['tolerant'])}"
+        out += ["", "Mean over AOIs (each AOI counts once, over the AOIs where both models have that F1; the pooled "
+                "row is dominated by the AOIs with the most Hansen loss): " + "; ".join(f"{m} F1 strict {_f(v['strict'])}, tolerant {_f(v['tolerant'])}"
                                              for m, v in macro.items()) + "."]
     aois = [a.stem for a, _, _ in level2_aois()]
     dec = l2_decision(res, aois)
@@ -375,13 +385,13 @@ def section_l2(rf_version: str) -> tuple[str, bool | None]:
                 "The majority condition was added at the stage 2 review, after these results were known; it only "
                 "makes the rule stricter (pooled and mean alone would read "
                 f"\"{'better' if dec['earlier_rule'] else 'not better'}\")."]
-    if dec["rf_wins"] and not dec["majority"]:
-        others = [a for a in aois if a not in dec["rf_wins"]]
+    if dec["gain_only_from"]:
+        others = [a for a in aois if a not in dec["gain_only_from"]]
         by = {m: dict(res[m]) for m in MODELS}
         po = {m: sum_counts([by[m][a] for a in others]) for m in MODELS}
         ha = sum(by["rf"][a]["raw"]["loss_area_ha"]["pipeline"] for a in others)
-        out += ["", f"RF's pooled and mean gain comes from {names(dec['rf_wins'])}. Without "
-                f"{'it' if len(dec['rf_wins']) == 1 else 'them'}, RF predicts {ha:.1f} ha of loss in the other "
+        out += ["", f"RF's pooled and mean gain comes from {names(dec['gain_only_from'])}. Without "
+                f"{'it' if len(dec['gain_only_from']) == 1 else 'them'}, RF predicts {ha:.1f} ha of loss in the other "
                 f"{len(others)} AOIs and finds {po['rf']['strict']['confusion_matrix']['tp']} Hansen loss pixels "
                 f"(pooled strict F1 rf {_f(po['rf']['strict']['f1'])}, threshold {_f(po['threshold']['strict']['f1'])})."]
     kz2 = [r for a, r in res["rf"] if a == "ca_kazakhstan_2"]
@@ -390,17 +400,19 @@ def section_l2(rf_version: str) -> tuple[str, bool | None]:
                 "0.86 before and 0.79 after, median dNDVI -0.07; only 3 % of these pixels reach the threshold "
                 "model's -0.20), while red and SWIR reflectance rise (B04 0.023 to 0.043, B11 0.14 to 0.21, B12 0.067 "
                 "to 0.119), so median dNBR is -0.14 and dNDMI -0.10. That looks like a burn or canopy dieback under "
-                "a green ground layer (a dNBR change), not a clearing. RF, whose strongest features are dNBR and "
-                "dNDMI, maps it; the dNDVI threshold does not. Measured once from this AOI's composites; not checked "
-                "on the ground or in high-resolution images."]
+                "a green ground layer (a dNBR change), not a clearing. "
+                + ("RF, whose strongest features are dNBR and dNDMI, maps it; the dNDVI threshold does not. "
+                   if "ca_kazakhstan_2" in dec["rf_wins"] else "")
+                + "Measured once from this AOI's composites; not checked on the ground or in high-resolution images."]
     sp = small_ref_patches(aois)
     if sp:
         out += ["", f"Of the {sp['patches']} Hansen reference patches ({config.PATCH_CONNECTIVITY}-connected, inside "
                 f"the domain), {sp['small']} ({sp['small'] / sp['patches']:.0%}) are smaller than the "
                 f"{config.MIN_PATCH_HA} ha minimum patch size of both models' maps, so they count as found only "
                 "when a larger predicted patch lies within the tolerance. They hold "
-                f"{sp['small_area_share']:.1%} of the Hansen loss area: they pull the object hit rate down and "
-                "barely touch the pixel metrics. Source: `hansen_loss.tif`, `forest_before.tif` and `dndvi.tif` of "
+                f"{sp['small_area_share']:.1%} of the Hansen loss area"
+                + (": they pull the object hit rate down and barely touch the pixel metrics. "
+                   if sp["small_area_share"] < 0.05 else ". ") + "Source: `hansen_loss.tif`, `forest_before.tif` and `dndvi.tif` of "
                 "the threshold runs."]
     kz1 = [r for a, r in res["threshold"] if a == "ca_kazakhstan_1"]
     if kz1:
@@ -421,7 +433,7 @@ def l2_decision(res: dict[str, list[tuple[str, dict]]], aois: list[str]) -> dict
     while any AOI is missing for either model."""
     by = {m: dict(res[m]) for m in MODELS}
     out = {"rf_wins": [], "threshold_wins": [], "neither": [], "pooled": None, "mean": None, "majority": None,
-           "earlier_rule": None, "better": None}
+           "earlier_rule": None, "better": None, "gain_only_from": []}
     if not aois or any(a not in by[m] for a in aois for m in MODELS):
         return out
     for a in aois:
@@ -429,13 +441,31 @@ def l2_decision(res: dict[str, list[tuple[str, dict]]], aois: list[str]) -> dict
         out["rf_wins" if _better(rf, thr) else "threshold_wins" if _better(thr, rf) else "neither"].append(a)
     pooled = {m: sum_counts([by[m][a] for a in aois]) for m in MODELS}
     out["pooled"] = _better(pooled["rf"], pooled["threshold"])
-    mean = {m: [_mean([by[m][a][k]["f1"] for a in aois]) for k in ("strict", "tolerant")] for m in MODELS}
-    if None not in mean["rf"] + mean["threshold"]:
-        out["mean"] = all(r > t for r, t in zip(mean["rf"], mean["threshold"]))
+    mean = paired_means(res)
+    vals = [mean[m][k] for m in MODELS for k in ("strict", "tolerant")]
+    if None not in vals:
+        out["mean"] = all(mean["rf"][k] > mean["threshold"][k] for k in ("strict", "tolerant"))
     out["majority"] = len(out["rf_wins"]) > len(aois) / 2
     if out["pooled"] is not None and out["mean"] is not None:
         out["earlier_rule"] = out["pooled"] and out["mean"]
         out["better"] = out["earlier_rule"] and out["majority"]
+        if out["earlier_rule"] and not out["majority"]:
+            out["gain_only_from"] = list(out["rf_wins"])
+    return out
+
+
+def paired_means(res: dict[str, list[tuple[str, dict]]]) -> dict:
+    """Mean strict and tolerant F1 per model over the AOIs where both models have that F1
+    (an AOI where one model's F1 is undefined is left out for both, not just for one)."""
+    by = {m: dict(res[m]) for m in MODELS}
+    common = [a for a in by["rf"] if a in by["threshold"]]
+    if not common:
+        return {}
+    out = {m: {} for m in MODELS}
+    for k in ("strict", "tolerant"):
+        both = [a for a in common if by["rf"][a][k]["f1"] is not None and by["threshold"][a][k]["f1"] is not None]
+        for m in MODELS:
+            out[m][k] = _mean([by[m][a][k]["f1"] for a in both])
     return out
 
 
@@ -489,6 +519,10 @@ def section_l1() -> tuple[str, bool | None]:
         if ref is not None and (pts is None or (ref.get("sheet_id"), ref.get("rf_model_sha256"))
                                 != (pts.get("sheet_id"), pts.get("rf_model_sha256"))):
             pending.append(f"`{aoi}`: `reference_{aoi}.json` belongs to another version of the sheet; re-run "
+                           "`python -m validation.reference_points`")
+            continue
+        if ref is not None and any("n_eff" not in r for r in ref.get("models", {}).values()):
+            pending.append(f"`{aoi}`: `reference_{aoi}.json` was written before the Wilson intervals; re-run "
                            "`python -m validation.reference_points`")
             continue
         if ref is None:
