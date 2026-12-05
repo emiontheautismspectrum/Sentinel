@@ -1,0 +1,36 @@
+{
+  "type": "Feature",
+  "properties": {
+    "name": "uz_negative_syrdarya",
+    "role": "forest mask check",
+    "description": "Irrigated fields near the Syr Darya, Syrdarya District, Sirdaryo Region; the forest mask excludes the fields, which is what this AOI checks. WorldCover 2021 maps almost no tree cover here while Hansen treecover2000 maps several hundred hectares at >= 30 % canopy; the products disagree, so this is not a forest control.",
+    "source": "aoi-finder candidate control_02"
+  },
+  "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+      [
+        [
+          68.53554867511379,
+          40.963709410768764
+        ],
+        [
+          68.58314640378823,
+          40.963709410768764
+        ],
+        [
+          68.58314640378823,
+          40.9996418577684
+        ],
+        [
+          68.53554867511379,
+          40.9996418577684
+        ],
+        [
+          68.53554867511379,
+          40.963709410768764
+        ]
+      ]
+    ]
+  }
+}

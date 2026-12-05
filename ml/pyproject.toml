@@ -1,0 +1,18 @@
+# Packaging only, so `python -m pipeline.run` works from the repository root after
+# `pip install -e ml`. Dependencies are pinned in requirements.txt.
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sentinel-ml"
+version = "0.1.0"
+description = "Sentinel-2 forest loss detection pipeline (threshold baseline + Hansen validation)"
+requires-python = ">=3.11"
+
+[tool.setuptools.packages.find]
+include = ["pipeline*", "training*", "validation*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

@@ -1,0 +1,21 @@
+# Exact pins, Python 3.11 (Windows wheels available for all). Checked on PyPI 2026-12-04:
+# newer releases of rasterio (1.5), numpy (2.5) and pyproj (3.8) require Python >= 3.12.
+openeo==0.55.1
+rasterio==1.4.4
+numpy==2.4.6
+geopandas==1.2.1
+pyogrio==0.13.0
+pandas==3.1.2
+shapely==2.2.0
+pyproj==3.7.2
+earthengine-api==1.7.55
+requests==2.34.2
+pillow==13.0.0
+python-dotenv==1.2.4
+pytest==9.2.0
+# Stage 2 (Random Forest), checked on PyPI 2026-12-04
+scikit-learn==1.9.1
+scipy==1.17.1
+joblib==1.6.0
+pyarrow==26.0.1
+zstandard==0.25.0

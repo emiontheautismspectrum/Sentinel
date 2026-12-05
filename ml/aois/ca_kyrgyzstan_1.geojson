@@ -1,0 +1,52 @@
+{
+ "type": "Feature",
+ "properties": {
+  "name": "ca_kyrgyzstan_1",
+  "country": "Kyrgyzstan",
+  "center_lat": 42.72441,
+  "center_lon": 74.89247,
+  "hansen_version": "GFC-2025-v1.13",
+  "loss_years_searched": [
+   2022,
+   2024
+  ],
+  "treecover2000_min": 30,
+  "loss_ha_by_year": {
+   "2022": 7.96,
+   "2023": 4.36,
+   "2024": 0.0
+  },
+  "dominant_loss_year": 2022,
+  "period_before": "2021-06-01/2021-08-31",
+  "period_after": "2023-06-01/2023-08-31",
+  "role": "evaluation only (Level 2, Central Asia)",
+  "description": "Kyrgyzstan; 4 x 4 km box with the most Hansen loss 2022-2024 inside treecover2000 >= 30% found by ml/tools/find_aois.py on 2026-12-04; dominant loss year 2022."
+ },
+ "geometry": {
+  "type": "Polygon",
+  "coordinates": [
+   [
+    [
+     74.86801399462087,
+     42.70644106196063
+    ],
+    [
+     74.91692659036642,
+     42.70644106196063
+    ],
+    [
+     74.91692659036642,
+     42.74237350896027
+    ],
+    [
+     74.86801399462087,
+     42.74237350896027
+    ],
+    [
+     74.86801399462087,
+     42.70644106196063
+    ]
+   ]
+  ]
+ }
+}
