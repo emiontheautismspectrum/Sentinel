@@ -287,26 +287,39 @@ the middle of an archive with HTTP range requests (`training/zstd_seek.py`): it
 finds the zstd block chain in the window and decodes it three times: from the first
 decodable block with a zero stand-in for the unseen history, from a block at least
 four blocks later with a random stand-in, and from that block again with another
-random stand-in and other initial repeat offsets (a zstd-format dictionary). Only
-tar members whose bytes agree in all three are kept, so nothing that depends on
-data before the window (earlier output or the repeat-offset state) is accepted.
-Measured on 695 windows of the val archive whose true content was known: 0 wrong
-bytes trusted (the first version, with two decodings, trusted 54; see the review
-note below). No archive is read from the start or held in memory, and every network
-byte counts against `config.UKR_MAX_DOWNLOAD_GB` (`data/ukraine/download_log.json`).
+random stand-in that is longer than the window plus all its output, and with
+initial repeat offsets just short of that length (set through a zstd-format
+dictionary), so that every copy made with a repeat offset from before the window
+lands in random bytes. Only tar members whose bytes agree in all three are kept:
+a byte copied from before the window is 0 in the first decoding and never 0 in
+the second; a byte that depends on the unknown repeat offsets is random in the
+third. A wrong copy of at least 3 bytes passes only by chance (below 255**-3), and
+a member is kept only if every byte agrees. The reviews' counterexamples are tests
+in `tests/test_stage2_fetch.py`. Checked with the reviews' scripts (not in the repo)
+on 934 windows of real archive bytes whose true content was known: 6 single bytes
+agreed by chance, each between disagreeing bytes, and no wrong member. No archive
+is read from the start or held in memory. Range-read bytes (failed and short reads
+included) and file downloads count against `config.UKR_MAX_DOWNLOAD_GB`
+(`data/ukraine/download_log.json`); HEAD requests and the Hugging Face file-list
+pages (a few kB) do not.
 `python -m training.fetch --reverify <split> --written-after 2026-12-05` re-reads the
 archive files of a fetched split with the current decoder, compares them byte for
 byte with the files on disk and compares every used label with the archive's own
 label (`data/ukraine/reverify_<split>.json`).
 
-Review note: the subset was first fetched with the two-decoding check. After the
-review found the hole, every archive file of the subset that came from a window
-(266 train, 26 val, 50 test images; the other 34 train and 74 val images were read
-from the archive start in an earlier run and are exact) was re-read with the
-three-decoding check: all byte-identical, so nothing downstream had to be redone.
-All 250 used labels equal the archive's own labels. Labels are read in one window
-that ends at the archive end and grows back until it starts among the images: a
-window that starts inside the label part decodes to nothing trusted.
+Review note: the subset was fetched with a two-decoding check. The second review
+found that two decodings with the same default repeat offsets can agree on wrong
+bytes; the third review found that a third decoding with fixed far repeat offsets
+can still be fooled on constant data. With the decoder described above, every
+archive file of the subset that came from a window (266 train, 26 val, 50 test
+images; the other 34 train and 74 val images were read from the archive start on
+2026-12-04 and are exact) was re-read: all byte-identical, so nothing downstream
+had to be redone (`data/ukraine/reverify_<split>.json`). Every image had also
+passed the metadata check (NDVI and NBR channel means equal to `metadata.csv`
+within 1e-5, every strip decoded). All 250 used labels equal the archive's own
+labels. Labels are read in one window that ends at the archive end and grows back
+until it starts among the images: a window that starts inside the label part
+usually yields nothing trusted (the last 8 MB of the train archive: no member).
 Selection (fixed seed, `config.UKR_*`): tile ids are cut into equal-width bins
 (train 10, val 4, test 5) that stand in for regions, every bin gets the same quota
 (train 150, val 50, test 50 tiles in total), windows are anchored at random tiles
