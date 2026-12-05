@@ -130,7 +130,25 @@ WORLDCOVER_URL = (
 WORLDCOVER_TILE_DEG = 3
 WORLDCOVER_TREE_CLASS = 10  # "10 Tree cover" (product legend, embedded in every tile)
 WORLDCOVER_NODATA = 0
-WORLDCOVER_YEAR = 2021
+WORLDCOVER_YEAR = 2021  # mask of pipeline.run (single pair); Challenge 4 picks the year by the rule below
+# Both published WorldCover maps. v100 (2020) and v200 (2021) were made with different
+# algorithm versions, so their difference is mostly algorithm change, not forest change
+# (ESA WorldCover 2021 product user manual).
+WORLDCOVER_URLS = {
+    2020: "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v100/2020/map/ESA_WorldCover_10m_2020_v100_{tile}_Map.tif",
+    2021: WORLDCOVER_URL,
+}
+WORLDCOVER_VERSIONS = {2020: "v100", 2021: "v200"}
+
+
+def baseline_mask_year(period_start_year: int) -> int:
+    """WorldCover year used as the forest-before mask of a pair (Challenge 4 rule).
+
+    A mask newer than the start of the 'before' period misses forest cleared in
+    between, so pairs that start before 2021 use WorldCover 2020 and later pairs use
+    WorldCover 2021 (the newest map). There is no WorldCover map before 2020.
+    """
+    return 2020 if period_start_year < 2021 else 2021
 
 # Hansen / UMD / GLAD Global Forest Change. Tiles are 10x10 degree GeoTIFFs named by
 # the north-west (top-left) corner.
@@ -263,6 +281,57 @@ LABEL_CHIP_M = 300  # chip side in metres
 LABEL_CHIP_PX = 160  # chip side in screen pixels (PNG is upsampled with nearest)
 LABEL_CHOICES = ("loss", "no_loss", "unsure")
 CONFIDENCE_LEVEL = 0.95
+
+# --------------------------------------------------------------------------- Challenge 4 (districts)
+# Official brief: Zaamin (Jizzakh) and Bostanlyk (Tashkent) districts, forest loss
+# 2018-2025, strictly July-August composites (snow until May-June, grass senescence
+# later). pipeline.run keeps its own periods; LEVEL1_AOIS stay June-August.
+C4_SEASON = ("07-01", "08-31")  # MM-DD, inclusive; --season overrides
+C4_YEARS = (2018, 2025)
+DISTRICTS_DIR = AOIS_DIR / "districts"
+C4_DISTRICTS = ("zaamin", "bostanlyk")  # files ml/aois/districts/<name>.geojson
+C4_RESULTS_DIR = RESULTS_DIR / "challenge4"
+C4_CACHE_DIR = CACHE_DIR / "c4"
+# Processing domain: district & (WorldCover 2020 OR 2021 tree cover, buffered by
+# C4_DOMAIN_BUFFER_M), rounded up to whole C4_DOMAIN_CELL_M cells; imagery is
+# requested per C4_TILE_M tile, only for the cells of the domain.
+C4_DOMAIN_BUFFER_M = 100.0
+C4_DOMAIN_CELL_M = 1000.0
+C4_TILE_M = 10_000.0
+# Minimum patch size. Rule written down on 2026-12-05 BEFORE any July-August run:
+# run uz_control_ugam (no Hansen loss 2001-2025) through the whole Challenge 4 product
+# (7 annual pairs + 2018->2025, July-August composites) with a 0.1 ha minimum patch;
+# its false-positive area = all area the product maps as loss there (dated + undated).
+# If that area is under C4_CONTROL_FP_LIMIT_HA, the default is 0.1 ha, otherwise 0.5 ha.
+# The dNDVI threshold stays DNDVI_THRESHOLD (-0.20), not retuned.
+C4_MIN_PATCH_CHOICES = (0.1, 0.5)
+C4_CONTROL_AOI = "uz_control_ugam"
+C4_CONTROL_FP_LIMIT_HA = 1.0
+C4_MIN_PATCH_HA: float | None = 0.5  # rule applied 2026-12-05: control maps 2.11 ha at 0.1 ha (>= 1 ha) -> 0.5 ha
+# Map layers of a district are downsampled so that the longer side has at most this
+# many pixels (RGB: block mean; loss: block max, so small patches stay visible).
+C4_LAYER_MAX_PX = 4096
+# Loss-year raster codes (uint16; years are stored as they are, 2019..2025).
+C4_LOSSYEAR_NONE = 0
+C4_LOSSYEAR_UNDATED = 1  # detected only in the 2018->2025 pair, in no annual pair
+C4_LOSSYEAR_NODATA = 255
+# A district run is refused if its dry-run estimate exceeds this (owner's rule).
+C4_MAX_DISTRICT_MINUTES = 60.0
+# Composites are made on the backend, so the per-scene offset checks of the local
+# path cannot run; instead the median over tree cover must be plausible. An
+# un-removed BOA_ADD_OFFSET (+0.1) would push forest B02 above 0.1.
+C4_PLAUSIBLE_FOREST_B02 = (0.0, 0.08)
+C4_PLAUSIBLE_FOREST_B08 = (0.05, 0.8)
+# Ancillary data for the presumed cause (pipeline/cause.py).
+FIRMS_AREA_URL = "https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/{source}/{area}/{days}/{date}"
+FIRMS_SOURCES = ("MODIS_SP", "VIIRS_SNPP_SP", "VIIRS_NOAA20_SP")
+FIRMS_MAX_DAYS = 10  # the area API returns at most 10 days per request
+OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+OVERPASS_URLS = (OVERPASS_URL, "https://overpass.kumi.systems/api/interpreter")  # main instance, then a mirror
+OVERPASS_ATTEMPTS = 3
+OVERPASS_RETRY_S = 20.0
+OVERPASS_TIMEOUT_S = 300
+
 GDAL_REMOTE_ENV = {
     "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
     "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif",

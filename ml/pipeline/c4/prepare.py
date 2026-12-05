@@ -1,0 +1,61 @@
+"""Load a study area and build its forest domain and tiles (WorldCover 2020 + 2021)."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from .. import config
+from ..reference.worldcover import landcover
+from .area import StudyArea, Tile, cells_to_pixels, domain_cells, load_area, make_tiles, tile_features, tree_union
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class Prepared:
+    area: StudyArea
+    area_mask: np.ndarray  # (H, W) bool: pixel centre inside the area
+    worldcover: dict[int, np.ndarray]  # year -> class codes (uint8) on the area grid
+    cells: np.ndarray  # domain cells (bool)
+    domain: np.ndarray  # (H, W) bool: area & domain cells
+    tiles: list[Tile]
+    features: dict  # GeoJSON of the tiles' domain cells (EPSG:4326), for openEO
+    bbox: tuple[float, float, float, float]  # UTM bounds of the domain cells
+
+    def forest(self, mask_year: int) -> np.ndarray:
+        return (self.worldcover[mask_year] == config.WORLDCOVER_TREE_CLASS) & self.area_mask
+
+    @property
+    def domain_km2(self) -> float:
+        return float(self.domain.sum()) * self.area.grid.pixel_area_m2 / 1e6
+
+
+def area_path(district: str | None = None, aoi: Path | None = None) -> tuple[Path, str]:
+    if aoi is not None:
+        return Path(aoi), "aoi"
+    return config.DISTRICTS_DIR / f"{district}.geojson", "district"
+
+
+def prepare(path: Path, kind: str) -> Prepared:
+    area = load_area(path, kind)
+    g = area.grid
+    log.info("%s %s: %.0f km2, EPSG:%d, grid %d x %d px", kind, area.name, area.area_km2, area.epsg, g.width, g.height)
+    amask = area.mask()
+    wc = {y: landcover(g, year=y) for y in sorted(config.WORLDCOVER_URLS)}
+    cells = domain_cells(tree_union(wc[2020], wc[2021]), amask)
+    k = int(round(config.C4_DOMAIN_CELL_M / g.pixel_size))
+    domain = cells_to_pixels(cells, k)[: g.height, : g.width] & amask
+    tiles = make_tiles(cells, g)
+    rows, cols = np.nonzero(cells)
+    left, top = g.transform.c, g.transform.f
+    cm = config.C4_DOMAIN_CELL_M
+    bbox = (left + cols.min() * cm, top - (rows.max() + 1) * cm, left + (cols.max() + 1) * cm, top - rows.min() * cm)
+    prep = Prepared(area, amask, wc, cells, domain, tiles, tile_features(cells, tiles, g), bbox)
+    log.info("domain: %.0f km2 in %d cells of %g km, %d tiles of %g km; tree cover 2020 %.0f km2, 2021 %.0f km2",
+             prep.domain_km2, int(cells.sum()), cm / 1000, len(tiles), config.C4_TILE_M / 1000,
+             prep.forest(2020).sum() * g.pixel_area_m2 / 1e6, prep.forest(2021).sum() * g.pixel_area_m2 / 1e6)
+    return prep

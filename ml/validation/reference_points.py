@@ -91,7 +91,7 @@ def wilson(p: float, n: float, z: float) -> list[float]:
     d = 1 + z * z / n
     centre = (p + z * z / (2 * n)) / d
     half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
-    return [round(max(0.0, centre - half), 4), round(min(1.0, centre + half), 4)]
+    return [round(float(max(0.0, centre - half)), 4), round(float(min(1.0, centre + half)), 4)]
 
 
 def _ci(est: float | None, var: float | None, n: int, z: float) -> tuple[list[float] | None, float | None, str | None]:
@@ -152,7 +152,9 @@ def estimate(points: list[dict], labels: dict[str, str], N: dict[str, int], leve
     # One set of resamples for both models: the F1 difference is a paired comparison.
     resamples = [{h: rng.integers(0, len(by_h[h]), len(by_h[h])) for h in strata} for _ in range(bootstrap)]
     boot_by_model: dict[str, list[float | None]] = {}
-    for model, key in MODELS.items():
+    # Sheets of one model (Challenge 4 district sheets) carry only pred_threshold.
+    present = {model: key for model, key in MODELS.items() if all(p.get(key) is not None for p in used)}
+    for model, key in present.items():
         m = {h: np.array([p[key] for p in by_h[h]], float) for h in strata}
         my = {h: m[h] * y[h] for h in strata}
         p_est, p_var = _ratio_estimate(my, m, N)
@@ -184,6 +186,8 @@ def estimate(points: list[dict], labels: dict[str, str], N: dict[str, int], leve
             "ci_notes": {k: v for k, v in notes.items() if v},
             "mapped_loss_points": n_mapped,
         }
+    if set(present) != set(MODELS):
+        return out
     a, b = out["models"]["rf"]["f1"], out["models"]["threshold"]["f1"]
     diffs = [x - y_ for x, y_ in zip(boot_by_model["rf"], boot_by_model["threshold"]) if x is not None and y_ is not None]
     delta = {"estimate": None if a is None or b is None else round(a - b, 4), "ci": None, "resamples_used": len(diffs)}
@@ -210,7 +214,7 @@ def _omission_bound(r_ci, my, y, by_h, N, z):
     if found <= 0:
         return r_ci, None
     extra = sum(N[h] * wilson(0.0, len(by_h[h]), z)[1] for h in zero)
-    low = round(found / (total + extra), 4)
+    low = round(float(found / (total + extra)), 4)
     if low >= r_ci[0]:
         return r_ci, None
     where = ", ".join(f"{h} ({len(by_h[h])} points, {N[h]:,} pixels)" for h in zero)
@@ -229,9 +233,56 @@ def _boot_note(ci, used: int, total: int) -> str | None:
     return "; ".join(parts) or None
 
 
-def assess(points_path: Path, labels_path: Path) -> dict:
+LABEL_CATEGORIES = ("loss", "no_loss", "unsure", "")  # "" = left empty
+
+
+def agreement(a: dict[str, str], b: dict[str, str], ids: list[str]) -> dict:
+    """Agreement of two interpreters on the same points, as sample counts (not weighted
+    by stratum area): the cross table of their labels (keys "a|b", "" = empty), the
+    number of identical labels, and on the points both decided (loss or no_loss) the
+    number agreeing and Cohen's kappa (None, flagged, if chance agreement is 1)."""
+    table = {f"{x}|{y}": 0 for x in LABEL_CATEGORIES for y in LABEL_CATEGORIES}
+    for i in ids:
+        table[f"{a.get(i, '')}|{b.get(i, '')}"] += 1
+    decided = [i for i in ids if a.get(i) in ("loss", "no_loss") and b.get(i) in ("loss", "no_loss")]
+    n = len(decided)
+    agree = sum(a[i] == b[i] for i in decided)
+    out = {"points": len(ids), "identical": sum(a.get(i, "") == b.get(i, "") for i in ids), "both_decided": n,
+           "both_decided_agree": agree, "kappa": None, "table": table,
+           "disagree_decided": sorted(i for i in decided if a[i] != b[i])}
+    if n:
+        pa = sum(a[i] == "loss" for i in decided) / n
+        pb = sum(b[i] == "loss" for i in decided) / n
+        pe = pa * pb + (1 - pa) * (1 - pb)
+        if pe < 1:
+            out["kappa"] = round((agree / n - pe) / (1 - pe), 4)
+        else:
+            out["kappa_note"] = "undefined: both interpreters used a single label"
+    return out
+
+
+def read_sheet_labels(points_path: Path, labels_path: Path) -> tuple[dict, dict[str, str]]:
+    """(points meta, labels) after checking that the CSV belongs to this very sheet."""
     meta = json.loads(points_path.read_text(encoding="utf-8"))
     labels = read_labels(labels_path)
+    _check_sheet(meta, points_path, labels, labels_path)
+    return meta, labels
+
+
+def assess(points_path: Path, labels_path: Path) -> dict:
+    meta, labels = read_sheet_labels(points_path, labels_path)
+    res = estimate(meta["points"], labels, meta["stratum_pixels"])
+    res.update({"aoi": meta["aoi"], "period_before": meta["period_before"], "period_after": meta["period_after"],
+                "model_versions": meta["models"], "labels_csv": labels_path.name,
+                "sheet_id": meta.get("sheet_id"), "rf_model_sha256": meta.get("rf_model_sha256"),
+                "method": "stratified estimators, Stehman (2014) / Olofsson et al. (2014); precision, recall and share CI: "
+                          "Wilson score with the effective sample size; F1 CI by stratified bootstrap"})
+    out = points_path.parent / f"reference_{meta['aoi']}.json"
+    out.write_text(json.dumps(res, indent=1), encoding="utf-8")
+    return res
+
+
+def _check_sheet(meta: dict, points_path: Path, labels: dict[str, str], labels_path: Path) -> None:
     unknown = set(labels) - {p["id"] for p in meta["points"]}
     if unknown:
         raise PipelineError(f"{labels_path.name} has point ids not in {points_path.name}: {sorted(unknown)[:5]}")
@@ -248,15 +299,6 @@ def assess(points_path: Path, labels_path: Path) -> dict:
             if abs(lon - where[pid][0]) > 1e-6 or abs(lat - where[pid][1]) > 1e-6:
                 raise PipelineError(f"{labels_path.name}: point {pid} is at {lon}, {lat} but {points_path.name} has "
                                     f"{where[pid]}; the labels belong to another version of the sheet")
-    res = estimate(meta["points"], labels, meta["stratum_pixels"])
-    res.update({"aoi": meta["aoi"], "period_before": meta["period_before"], "period_after": meta["period_after"],
-                "model_versions": meta["models"], "labels_csv": labels_path.name,
-                "sheet_id": meta.get("sheet_id"), "rf_model_sha256": meta.get("rf_model_sha256"),
-                "method": "stratified estimators, Stehman (2014) / Olofsson et al. (2014); precision, recall and share CI: "
-                          "Wilson score with the effective sample size; F1 CI by stratified bootstrap"})
-    out = points_path.parent / f"reference_{meta['aoi']}.json"
-    out.write_text(json.dumps(res, indent=1), encoding="utf-8")
-    return res
 
 
 def main(argv: list[str] | None = None) -> int:
