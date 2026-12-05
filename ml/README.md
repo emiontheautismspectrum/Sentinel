@@ -194,6 +194,7 @@ python -m pipeline.challenge --district zaamin --years 2018-2025    # annual pai
 python -m validation.challenge4 hansen --district zaamin            # accuracy vs Hansen GFC
 python -m validation.challenge4 label-sheet --district bostanlyk    # blank sheet for manual labels
 python -m validation.c4_archa --district all                        # Dynamic World vs WorldCover check
+python -m validation.c4_context --run zaamin                         # land cover around each loss polygon
 python -m validation.challenge4 report                              # "Challenge 4" section of docs/validation.md
 ```
 

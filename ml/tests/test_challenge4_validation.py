@@ -1,6 +1,7 @@
 """Challenge 4 validation helpers: tiled tolerant metrics, threshold-only label sheets."""
 
 import numpy as np
+import pytest
 
 from pipeline.c4.area import Tile
 from pipeline.metrics import tolerant
@@ -27,3 +28,20 @@ def test_reference_points_threshold_only_sheet():
     assert set(res["models"]) == {"threshold"}
     assert res["models"]["threshold"]["precision"] == 0.8
     assert "delta_f1_rf_minus_threshold" not in res
+
+
+def test_context_ring_shares():
+    from affine import Affine
+    from shapely.geometry import box
+
+    from pipeline.aoi import Grid
+    from validation.c4_context import ring_shares
+
+    g = Grid(32642, Affine(10, 0, 500000, 0, -10, 4600000), 100, 100)
+    wc = np.full((100, 100), 10, np.uint8)
+    wc[:, :50] = 40  # cropland west of x = 500500
+    poly = box(500400, 4599400, 500600, 4599600)  # 2 x 2 ha square across the boundary
+    s = ring_shares(poly, wc, g)
+    assert s["pixels"] > 0
+    assert s["cropland"] == pytest.approx(0.5, abs=0.05) and s["tree"] == pytest.approx(0.5, abs=0.05)
+    assert s["farmland"] == s["cropland"]
