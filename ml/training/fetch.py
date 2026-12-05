@@ -522,7 +522,7 @@ def _deadline(hhmm: str) -> float:
 
 
 def reverify_split(split: str, root: Path = config.UKR_DIR, until: float | None = None,
-                   written_after: float | None = None) -> dict:
+                   written_after: float | None = None, labels_only: bool = False) -> dict:
     """Read again, with the current decoder, every archive file of the split's manifest
     and compare it byte for byte with the file on disk; compare the label of every
     manifest tile with the archive's own label. Files written before `written_after`
@@ -557,25 +557,50 @@ def reverify_split(split: str, root: Path = config.UKR_DIR, until: float | None 
                     stop = "deadline"
                     return
                 members = loc.read(loc.index[name], nbytes, budget, split, attempts=1)
-                for n, data, _ in members:
-                    if n in todo and todo[n] is None:
-                        same = data == (root / n).read_bytes()
-                        if not same and "/label/" in n:  # compare pixels: the loose upload may differ in metadata
-                            from rasterio.io import MemoryFile
-
-                            with MemoryFile(data) as m1, m1.open() as s1, \
-                                    MemoryFile((root / n).read_bytes()) as m2, m2.open() as s2:
-                                same = bool(np.array_equal(s1.read(), s2.read(), equal_nan=True))
-                        todo[n] = same
-                        if not same:
-                            _write(root / "_reverified" / n, data)
-                            log.warning("%s differs from the archive", n)
+                compare(todo, members)
                 if todo[name] is not None:
                     break
 
+    def compare(todo: dict, members) -> None:
+        for n, data, _ in members:
+            if n in todo and todo[n] is None:
+                same = data == (root / n).read_bytes()
+                if not same and "/label/" in n:  # compare pixels: the loose upload may differ in metadata
+                    from rasterio.io import MemoryFile
+
+                    with MemoryFile(data) as m1, m1.open() as s1, \
+                            MemoryFile((root / n).read_bytes()) as m2, m2.open() as s2:
+                        same = bool(np.array_equal(s1.read(), s2.read(), equal_nan=True))
+                todo[n] = same
+                if not same:
+                    _write(root / "_reverified" / n, data)
+                    log.warning("%s differs from the archive", n)
+
+    def scan_tail(todo: dict, nbytes: int = 8 << 20, overlap: int = 3 << 20) -> None:
+        """Labels are the last members and small (the test archive holds all 3,168 in its
+        last 2.6 MB): read windows backwards from the end until every label is found."""
+        nonlocal stop
+        end = arc.size
+        while any(v is None for v in todo.values()) and not stop:
+            if until is not None and time.time() > until:
+                stop = "deadline"
+                return
+            start = max(0, end - nbytes)
+            budget.check(end - start)
+            before = arc.bytes_downloaded
+            try:
+                members = read_members(arc, start, end - start)
+            finally:
+                budget.add(arc.bytes_downloaded - before, split)
+            compare(todo, members)
+            if start == 0 or (members and not any("/label/" in n for n, _, _ in members)):
+                return  # reached the image part: labels not found further back
+            end = start + overlap  # members cut at the window start are read whole next time
+
     try:
-        scan(result, (config.UKR_WINDOW_MB // 3) << 20)
-        scan(labels, 4 << 20)
+        if not labels_only:
+            scan(result, (config.UKR_WINDOW_MB // 3) << 20)
+        scan_tail(labels)
     except BudgetExceeded as exc:
         stop = str(exc)
     out = {
@@ -593,7 +618,11 @@ def reverify_split(split: str, root: Path = config.UKR_DIR, until: float | None 
         "stopped": stop or None,
         "download_bytes_all_runs": budget.used,
     }
-    (root / f"reverify_{split}.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
+    prev_path = root / f"reverify_{split}.json"
+    if labels_only and prev_path.exists():  # keep the image results of the earlier full run
+        prev = json.loads(prev_path.read_text(encoding="utf-8"))
+        out.update({k: v for k, v in prev.items() if k.startswith("images_")})
+    prev_path.write_text(json.dumps(out, indent=1), encoding="utf-8")
     log.info("%s reverify: images %d/%d equal (%d skipped), labels %d/%d equal%s", split, out["images_equal"],
              out["images_checked"], len(skipped), out["labels_equal"], out["labels_checked"],
              f"; stopped: {stop}" if stop else "")
@@ -639,6 +668,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--readme", action="store_true", help="write the subset table into ml/README.md")
     g.add_argument("--reverify", choices=SPLITS, help="re-read a fetched split's archive files and compare")
     p.add_argument("--written-after", metavar="YYYY-MM-DD", help="with --reverify: skip files written before this day")
+    p.add_argument("--labels-only", action="store_true", help="with --reverify: compare only the labels")
     p.add_argument("--until", metavar="HH:MM", help="stop reading windows after this local time (next occurrence)")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
@@ -651,7 +681,8 @@ def main(argv: list[str] | None = None) -> int:
         from datetime import datetime
 
         after = datetime.fromisoformat(args.written_after).timestamp() if args.written_after else None
-        res = reverify_split(args.reverify, until=_deadline(args.until) if args.until else None, written_after=after)
+        res = reverify_split(args.reverify, until=_deadline(args.until) if args.until else None, written_after=after,
+                             labels_only=args.labels_only)
         return 0 if not res["images_different"] and not res["labels_different"] else 3
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
