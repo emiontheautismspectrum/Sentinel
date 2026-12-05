@@ -1,8 +1,10 @@
 """Challenge 4 deliverables of one study area, in data/results/challenge4/<name>/.
 
-- tree_cover_<name>.tif   uint8, band 1 = baseline forest mask (WorldCover 2020, used
-                           for pairs starting before 2021), band 2 = WorldCover 2021;
-                           1 tree cover, 0 not, 255 outside the area. UTM 42N, 10 m.
+- tree_cover_<name>.tif   uint8, band 1 = forest mask of pairs starting before 2021
+                           (WorldCover 2020 + 2021 union, forest-context filter), band 2
+                           = forest mask of pairs from 2021 (WorldCover 2021, filter),
+                           band 3 = the 2020 + 2021 tree cover before the filter;
+                           1 forest / tree cover, 0 not, 255 outside the area. UTM 42N, 10 m.
 - loss_year_<name>.tif    uint16: 2019..2025 = year of first detection, 1 = undated
                            (only in the long pair), 0 = no loss, 255 = no data.
 - loss_<name>.geojson     one feature per connected region of one loss year (dated
@@ -54,19 +56,22 @@ FEATURE_FIELDS = {  # name -> allowed JSON types
     "presumed_cause": (str,), "cause_confidence": (str,), "cause_evidence": (str,),
     "mean_dndvi": (float, int, type(None)), "mean_dnbr": (float, int, type(None)),
     "firms_count": (int, type(None)), "firms_checked": (bool,), "roads_checked": (bool,),
+    "mean_dndbi": (float, int, type(None)), "construction_signal": (bool, type(None)),
 }
+OPTIONAL_FIELDS = ("mean_dndbi", "construction_signal")  # added in stage 4; older files lack them
 DATING_VALUES = ("annual", "undated", "majority_of_annual")
 YEAR_COLOURS = [(255, 237, 160), (254, 217, 118), (254, 178, 76), (253, 141, 60), (252, 78, 42), (227, 26, 28),
                 (177, 0, 38), (128, 0, 38), (90, 0, 50)]
 
 
 def feature_errors(feat: dict) -> list[str]:
-    """Schema check of one loss feature (all fields present, JSON types)."""
+    """Schema check of one loss feature (all fields present except OPTIONAL_FIELDS, JSON types)."""
     errs = []
     props = feat.get("properties") or {}
     for k, types in FEATURE_FIELDS.items():
         if k not in props:
-            errs.append(f"missing {k}")
+            if k not in OPTIONAL_FIELDS:
+                errs.append(f"missing {k}")
         elif not isinstance(props[k], types) or (isinstance(props[k], bool) and bool not in types):
             errs.append(f"{k} has type {type(props[k]).__name__}")
     if props.get("dating") not in DATING_VALUES:
@@ -105,20 +110,23 @@ def polygons_of(ids: np.ndarray, grid: Grid) -> dict[int, object]:
     return out
 
 
-def _means(ids: np.ndarray, n: int, pair_of_id: np.ndarray, series: Series) -> tuple[np.ndarray, np.ndarray]:
+def _means(ids: np.ndarray, n: int, pair_of_id: np.ndarray, series: Series) -> tuple[np.ndarray, ...]:
+    """Per region: mean dNDVI, mean dNBR and mean dNDBI (NaN where not stored); NaN pixels are skipped."""
     flat = np.flatnonzero(ids)
     id_all = ids.ravel()[flat]
     p_all = pair_of_id[id_all]
-    s_dv, s_nv = np.zeros(n + 1), np.zeros(n + 1)
-    cnt = np.bincount(id_all, minlength=n + 1).astype(float)
+    sums = [np.zeros(n + 1) for _ in range(3)]
+    cnts = [np.zeros(n + 1) for _ in range(3)]
     for p in series.pairs:
         sel = p_all == p.idx
         if sel.any():
-            dv, nv = lookup(series.values[p.idx], flat[sel])
-            s_dv += np.bincount(id_all[sel], weights=dv, minlength=n + 1)
-            s_nv += np.bincount(id_all[sel], weights=np.nan_to_num(nv, nan=0.0), minlength=n + 1)
+            vals = lookup(series.values[p.idx], flat[sel])
+            for k, v in enumerate(vals[:3]):
+                ok = np.isfinite(v)
+                sums[k] += np.bincount(id_all[sel][ok], weights=v[ok], minlength=n + 1)
+                cnts[k] += np.bincount(id_all[sel][ok], minlength=n + 1)
     with np.errstate(invalid="ignore", divide="ignore"):
-        return s_dv / cnt, s_nv / cnt
+        return tuple(s / c for s, c in zip(sums, cnts))
 
 
 @dataclass
@@ -136,14 +144,16 @@ class Context:
         return season_period(p.before, self.season).start, season_period(p.after, self.season).end
 
 
-def _feature(ctx: Context, fid: int, poly, year, dating: str, p: Pair, mdv: float, mnv: float) -> dict:
+def _feature(ctx: Context, fid: int, poly, year, dating: str, p: Pair, mdv: float, mnv: float,
+             mnb: float = float("nan")) -> dict:
     g = ctx.prep.area.grid
     a = area_ha(poly, g.epsg)
     pp = cause_mod.polsby_popper(poly)
     w0, w1 = ctx.window(p)
     fc = count_hotspots(poly, ctx.hotspots, w0, w1, cause_mod.FIRE_HOTSPOT_RADIUS_M)
     rd = ctx.roads.distance(poly)
-    c = cause_mod.classify(float(mdv), None if math.isnan(mnv) else float(mnv), pp, fc, rd)
+    c = cause_mod.classify(float(mdv), None if math.isnan(mnv) else float(mnv), pp, fc, rd,
+                           None if math.isnan(mnb) else float(mnb))
     pb, pa = ctx.periods(p)
     return {
         "type": "Feature", "id": fid, "geometry": poly,
@@ -155,6 +165,8 @@ def _feature(ctx: Context, fid: int, poly, year, dating: str, p: Pair, mdv: floa
             "mean_dndvi": None if math.isnan(mdv) else round(float(mdv), 4),
             "mean_dnbr": None if math.isnan(mnv) else round(float(mnv), 4),
             "firms_count": fc, "firms_checked": ctx.hotspots.checked, "roads_checked": ctx.roads.checked,
+            "mean_dndbi": None if math.isnan(mnb) else round(float(mnb), 4),
+            "construction_signal": c.construction_signal,
         },
     }
 
@@ -176,7 +188,7 @@ def dated_layer(ctx: Context, lossyear: np.ndarray) -> dict:
     ids, vals = label_regions(lossyear, values)
     n = len(vals) - 1
     pair_of = np.array([-1] + [annual[v].idx if v in annual else long_pair.idx for v in vals[1:]], dtype=np.int16)
-    mdv, mnv = _means(ids, n, pair_of, ctx.series)
+    mdv, mnv, mnb = _means(ids, n, pair_of, ctx.series)
     polys = polygons_of(ids, ctx.prep.area.grid)
     del ids
     feats = []
@@ -184,7 +196,7 @@ def dated_layer(ctx: Context, lossyear: np.ndarray) -> dict:
         v = int(vals[i])
         p = annual.get(v, long_pair)
         feats.append(_feature(ctx, 0, polys[i], v if v in annual else None,
-                              "annual" if v in annual else "undated", p, mdv[i], mnv[i]))
+                              "annual" if v in annual else "undated", p, mdv[i], mnv[i], mnb[i]))
     feats.sort(key=lambda f: (-(f["properties"]["year"] or 0), -f["properties"]["area_ha"]))
     for k, f in enumerate(feats, 1):
         f["id"] = f["properties"]["id"] = k
@@ -197,7 +209,7 @@ def period_layer(ctx: Context, lossyear: np.ndarray, p: Pair) -> dict:
     ids, vals = label_regions(m, [True])
     n = len(vals) - 1
     pair_of = np.full(n + 1, p.idx, dtype=np.int16)
-    mdv, mnv = _means(ids, n, pair_of, ctx.series)
+    mdv, mnv, mnb = _means(ids, n, pair_of, ctx.series)
     flat = np.flatnonzero(ids)
     id_all = ids.ravel()[flat]
     yrs = lossyear.ravel()[flat].astype(np.int64)
@@ -212,7 +224,7 @@ def period_layer(ctx: Context, lossyear: np.ndarray, p: Pair) -> dict:
     feats = []
     for i in range(1, n + 1):
         y = int(best[i]) or None
-        feats.append(_feature(ctx, 0, polys[i], y, "majority_of_annual" if y else "undated", p, mdv[i], mnv[i]))
+        feats.append(_feature(ctx, 0, polys[i], y, "majority_of_annual" if y else "undated", p, mdv[i], mnv[i], mnb[i]))
     feats.sort(key=lambda f: -f["properties"]["area_ha"])
     for k, f in enumerate(feats, 1):
         f["id"] = f["properties"]["id"] = k
@@ -223,23 +235,27 @@ def write_rasters(out: Path, prep: Prepared, lossyear: np.ndarray, name: str) ->
     g = prep.area.grid
     outside = ~prep.area_mask
     tc = []
-    for y in (2020, 2021):
-        b = prep.forest(y).astype(np.uint8)
+    for arr in (prep.forest(2020), prep.forest(2021), prep.tree_cover(2020)):
+        b = arr.astype(np.uint8)
         b[outside] = 255
         tc.append(b)
     tags = {"crs": f"EPSG:{g.epsg} (WGS 84 / UTM zone {g.epsg - 32600}N)", "resolution_m": f"{g.pixel_size:g}",
-            "source": "ESA WorldCover 10 m 2020 v100 (band 1, baseline for pairs starting before 2021) and "
-                      "2021 v200 (band 2), class 10 Tree cover",
-            "values": "1 tree cover, 0 not tree cover, 255 outside the study area"}
-    p1 = write_geotiff(out / f"tree_cover_{name}.tif", tc, g, names=["tree_cover_2020_baseline", "tree_cover_2021"],
+            "source": "ESA WorldCover 10 m 2020 v100 and 2021 v200, class 10 Tree cover",
+            "bands": f"1 = forest mask of pairs starting before 2021 ({config.baseline_mask_label(2020)}); "
+                     f"2 = forest mask of pairs from 2021 ({config.baseline_mask_label(2021)}); "
+                     "3 = WorldCover 2020 + 2021 tree cover before the forest-context filter",
+            "values": "1 forest / tree cover, 0 not, 255 outside the study area"}
+    p1 = write_geotiff(out / f"tree_cover_{name}.tif", tc, g,
+                       names=["forest_mask_before_2021", "forest_mask_from_2021", "tree_cover_2020_2021_unfiltered"],
                        nodata=255, tags=tags)
     p2 = write_geotiff(out / f"loss_year_{name}.tif", [lossyear], g, names=["loss_year"], nodata=config.C4_LOSSYEAR_NODATA,
                        tags={"crs": tags["crs"], "resolution_m": tags["resolution_m"],
                              "values": "2019..2025 year of first detection (after year of the first annual July-August "
-                                       "pair with loss); 1 undated (only in the long pair); 0 no loss; 255 no data "
-                                       "(outside the area, or tree cover of either WorldCover map that no pair "
-                                       "assessed: no clear observation in both years, or tree only in WorldCover "
-                                       "2021 when no pair starting in 2021 or later ran)"})
+                                       "pair with loss); 1 undated (only in the long pair); 0 no loss, also tree "
+                                       "cover removed by the forest-context filter; 255 no data (outside the area, "
+                                       "or a pixel of either forest mask that no pair assessed: no clear observation "
+                                       "in both years, or in the from-2021 mask only when no pair starting in 2021 "
+                                       "or later ran)"})
     return {"tree_cover": p1, "loss_year": p2}
 
 

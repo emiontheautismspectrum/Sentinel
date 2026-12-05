@@ -9,8 +9,10 @@ hansen: for every pair of a finished run (data/results/challenge4/<name>/) the p
 loss mask (after the minimum patch filter) is compared with Hansen GFC v1.13 loss
 years from the midpoint year of the 'before' composite to the midpoint year of the
 'after' composite (pipeline.reference.hansen.label_years; July-August Y-1 vs Y ->
-Hansen years Y-1..Y), inside the pair's forest mask (WorldCover 2020 or 2021 by the
-baseline rule) and the domain, where NDVI exists in both years. Strict pixel
+Hansen years Y-1..Y), inside the pair's forest mask (the mask the run used, read from
+its series_meta.json: stage 4 = WorldCover 2020 + 2021 union before 2021, 2021 later,
+with the forest-context filter unless --no-forest-filter; stage 3 = WorldCover 2020 or
+2021, no filter) and the domain, where NDVI exists in both years. Strict pixel
 precision / recall / F1 and the 30 m tolerant ones (pipeline.metrics, computed per
 10 km tile with a halo, so it equals the whole-area result). Hansen is a reference,
 not ground truth: 30 m, trees > 5 m, its own errors.
@@ -24,6 +26,7 @@ tools/make_label_sheet.py. Nobody has labelled it; labels are for the owner.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import math
@@ -53,11 +56,54 @@ def _read(path: Path) -> np.ndarray:
         return src.read(1)
 
 
+MASK_SWITCHES = ("C4_MASK_UNION_BEFORE_2021", "C4_FOREST_FILTER", "C4_FOREST_MIN_PATCH_HA",
+                 "C4_FOREST_CONNECTIVITY", "C4_FOREST_FARM_DIST_M", "C4_FOREST_FARM_CLASSES")
+
+
+def mask_switches(key: dict) -> dict:
+    """config values of the forest mask a run used, from its series key."""
+    fm = key.get("forest_mask")
+    if fm is None:  # runs before stage 4: WorldCover 2020 alone before 2021, no filter
+        return {"C4_MASK_UNION_BEFORE_2021": False, "C4_FOREST_FILTER": False}
+    return {"C4_MASK_UNION_BEFORE_2021": fm["union_before_2021"], "C4_FOREST_FILTER": fm["filter"],
+            "C4_FOREST_MIN_PATCH_HA": fm["min_patch_ha"], "C4_FOREST_CONNECTIVITY": fm["connectivity"],
+            "C4_FOREST_FARM_DIST_M": fm["farm_dist_m"], "C4_FOREST_FARM_CLASSES": tuple(fm["farm_classes"])}
+
+
+@contextlib.contextmanager
+def run_mask(name: str):
+    """Set the forest-mask config of run `name` for the block; restore the previous values after it."""
+    meta = json.loads((_run_dir(name) / "series_meta.json").read_text(encoding="utf-8"))
+    saved = {k: getattr(config, k) for k in MASK_SWITCHES}
+    try:
+        for k, v in mask_switches(meta["key"]).items():
+            setattr(config, k, v)
+        yield meta
+    finally:
+        for k, v in saved.items():
+            setattr(config, k, v)
+
+
 def _pairs(out: Path):
+    """Pairs and series meta of a run (call inside run_mask for its forest mask)."""
     from pipeline.c4.dating import Pair
 
     meta = json.loads((out / "series_meta.json").read_text(encoding="utf-8"))
     return [Pair(**p) for p in meta["pairs"]], meta
+
+
+def check_common(meta: dict, meta_c: dict, name: str, other: str) -> None:
+    """`other` must be the same run as `name` except for the forest-context filter (off in `other`)."""
+    fa, fb = meta["key"].get("forest_mask"), meta_c["key"].get("forest_mask")
+    if fb is None or fb.get("filter", True):
+        raise PipelineError(f"{other} is not a stage-4 --no-forest-filter run")
+    if fa is None:
+        raise PipelineError(f"{name} is not a stage-4 run")
+    ka, kb = json.loads(json.dumps(meta["key"])), json.loads(json.dumps(meta_c["key"]))
+    ka["forest_mask"]["filter"] = kb["forest_mask"]["filter"] = None
+    diff = sorted(k for k in set(ka) | set(kb) if ka.get(k) != kb.get(k))
+    if diff or meta["pairs"] != meta_c["pairs"]:
+        raise PipelineError(f"{other} differs from {name} in more than the filter: {diff or ['pairs']}")
 
 
 def tolerant_tiled(pred: np.ndarray, ref: np.ndarray, domain: np.ndarray, tiles, pixel_m: float,
@@ -88,7 +134,21 @@ def tolerant_tiled(pred: np.ndarray, ref: np.ndarray, domain: np.ndarray, tiles,
     return _tolerant_from_counts(tol_m, pm, n_p, rm, n_r)
 
 
-def hansen_eval(name: str, kind: str = "district", aoi: Path | None = None) -> dict:
+def hansen_eval(name: str, kind: str = "district", aoi: Path | None = None, district: str | None = None,
+                common_with: str | None = None) -> dict:
+    with run_mask(name):
+        return _hansen_eval(name, kind, aoi, district, common_with)
+
+
+def _hansen_eval(name: str, kind: str = "district", aoi: Path | None = None, district: str | None = None,
+                 common_with: str | None = None) -> dict:
+    """Hansen agreement of the run folder `name` per pair, on the run's own domain.
+
+    common_with: another run of the same area and pairs made with --no-forest-filter; each
+    pair then also gets "common_domain" metrics of THIS run's map on that run's decidable
+    domain (unfiltered tree cover), so maps with and without the filter are scored
+    against the same Hansen pixels.
+    """
     from pipeline.c4.composites import season_period
     from pipeline.c4.dating import bit
     from pipeline.c4.prepare import area_path, prepare
@@ -97,7 +157,12 @@ def hansen_eval(name: str, kind: str = "district", aoi: Path | None = None) -> d
     out = _run_dir(name)
     pairs, meta = _pairs(out)
     season = tuple(meta["key"]["season"])
-    path, kind = area_path(district=name) if aoi is None else area_path(aoi=aoi)
+    path, kind = area_path(district=district or name) if aoi is None else area_path(aoi=aoi)
+    dec_c = None
+    if common_with:
+        meta_c = json.loads((_run_dir(common_with) / "series_meta.json").read_text(encoding="utf-8"))
+        check_common(meta, meta_c, name, common_with)
+        dec_c = _read(_run_dir(common_with) / "pairs_decidable.tif")
     prep = prepare(path, kind)
     g = prep.area.grid
     loss, dec = _read(out / "pairs_loss.tif"), _read(out / "pairs_decidable.tif")
@@ -116,7 +181,7 @@ def hansen_eval(name: str, kind: str = "district", aoi: Path | None = None) -> d
         rows.append({
             "pair": p.pair_id, "kind": p.kind, "period_before": bp.label, "period_after": ap.label,
             "hansen_years": [y0, y1], "label_coverage": coverage, "coverage_note": msg,
-            "forest_mask": f"WorldCover {p.mask_year}", "domain_ha": round(float(domain.sum()) * px_ha, 1),
+            "forest_mask": config.baseline_mask_label(p.mask_year), "domain_ha": round(float(domain.sum()) * px_ha, 1),
             "pipeline_loss_ha": round(float((pred & domain).sum()) * px_ha, 2),
             "hansen_loss_ha": round(float((ref & domain).sum()) * px_ha, 2),
             "hansen_loss_by_year_ha": {str(y): round(float(((hansen.lossyear == y - 2000) & domain).sum()) * px_ha, 2)
@@ -125,6 +190,23 @@ def hansen_eval(name: str, kind: str = "district", aoi: Path | None = None) -> d
             "strict": {"confusion_matrix": cm, **scores(cm)},
             "tolerant": tolerant_tiled(pred, ref, domain, prep.tiles, g.pixel_size),
         })
+        # +-1 year dating tolerance: our year runs July-August to July-August, Hansen's is a calendar year
+        z0, z1 = max(y0 - 1, 2001), min(y1 + 1, config.HANSEN_LAST_YEAR)
+        ref_y = loss_label(hansen.lossyear, z0, z1)
+        cm_y = confusion(pred, ref_y, domain)
+        rows[-1]["year_tolerance_1"] = {
+            "hansen_years": [z0, z1], "hansen_loss_ha": round(float((ref_y & domain).sum()) * px_ha, 2),
+            "strict": {"confusion_matrix": cm_y, **scores(cm_y)},
+            "tolerant": tolerant_tiled(pred, ref_y, domain, prep.tiles, g.pixel_size)}
+        if dec_c is not None:
+            dom_c = prep.domain & bit(dec_c, p.idx)
+            cm_c = confusion(pred, ref, dom_c)
+            rows[-1]["common_domain"] = {
+                "run": common_with, "domain_ha": round(float(dom_c.sum()) * px_ha, 1),
+                "pipeline_loss_ha": round(float((pred & dom_c).sum()) * px_ha, 2),
+                "hansen_loss_ha": round(float((ref & dom_c).sum()) * px_ha, 2),
+                "strict": {"confusion_matrix": cm_c, **scores(cm_c)},
+                "tolerant": tolerant_tiled(pred, ref, dom_c, prep.tiles, g.pixel_size)}
     res = {"area": name, "hansen_version": hansen.version, "hansen_access": hansen.access,
            "min_patch_ha": meta["key"]["min_patch_ha"], "season": list(season), "pairs": rows,
            "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -136,6 +218,12 @@ def hansen_eval(name: str, kind: str = "district", aoi: Path | None = None) -> d
 # --------------------------------------------------------------------------- label sheet
 def label_sheet(name: str, n: int, seed: int = config.RANDOM_SEED, pair_id: str | None = None,
                 aoi: Path | None = None) -> dict:
+    with run_mask(name):
+        return _label_sheet(name, n, seed, pair_id, aoi)
+
+
+def _label_sheet(name: str, n: int, seed: int = config.RANDOM_SEED, pair_id: str | None = None,
+                 aoi: Path | None = None) -> dict:
     """Blank stratified sheet for the run folder `name` (a district, or an --aoi run with `aoi`)."""
     sys.path.insert(0, str(config.ML_DIR / "tools"))
     from make_label_sheet import FALSE_COLOUR, TRUE_COLOUR, _png, allocate, build_html, draw_points, rgb_chip
@@ -228,7 +316,7 @@ def label_sheet(name: str, n: int, seed: int = config.RANDOM_SEED, pair_id: str 
         "pair": pair.pair_id, "period_before": bp, "period_after": ap,
         "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "seed": seed, "sheet_id": sheet_id,
         "models": {"threshold": config.MODEL_VERSION}, "min_patch_ha": meta["key"]["min_patch_ha"],
-        "domain": f"{prep.area.kind} forest domain & WorldCover {pair.mask_year} tree cover & NDVI valid in both years",
+        "domain": f"{prep.area.kind} forest domain & {config.baseline_mask_label(pair.mask_year)} & NDVI valid in both years",
         "pair_choice": (f"given ({pair.pair_id}; the run holds {len(pairs)} pair(s))" if pair_id else
                         "annual pair with the largest mapped loss area (own map, no reference data used)"),
         "pixel_size_m": config.PIXEL_SIZE_M,
@@ -276,8 +364,11 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     h = sub.add_parser("hansen")
     h.add_argument("--district", choices=config.C4_DISTRICTS + ("all",))
-    h.add_argument("--run", help="results subfolder of an --aoi run (e.g. aoi_uz_control_ugam)")
+    h.add_argument("--run", help="results subfolder of another run (with --aoi, or --district for a district run "
+                                 "under another name, e.g. zaamin_nofilter)")
     h.add_argument("--aoi", type=Path, help="AOI file of that run")
+    h.add_argument("--common-with", default=None,
+                   help="a --no-forest-filter run of the same area: also score on its (unfiltered) domain")
     s = sub.add_parser("label-sheet")
     s.add_argument("--district", choices=config.C4_DISTRICTS)
     s.add_argument("--run", help="results subfolder of an --aoi run (e.g. patch_0.1_uz_demo_bostanliq)")
@@ -291,10 +382,15 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     try:
         if a.cmd == "hansen":
+            if a.district == "all" and (a.run or a.common_with):
+                ap.error("--district all cannot be combined with --run or --common-with")
+            if a.run and bool(a.district) == bool(a.aoi):
+                ap.error("--run needs exactly one of --aoi or --district")
             if a.run:
-                res = [hansen_eval(a.run, aoi=a.aoi)]
+                res = [hansen_eval(a.run, aoi=a.aoi, district=a.district, common_with=a.common_with)]
             else:
-                res = [hansen_eval(d) for d in (config.C4_DISTRICTS if a.district == "all" else (a.district,))]
+                res = [hansen_eval(d, common_with=a.common_with)
+                       for d in (config.C4_DISTRICTS if a.district == "all" else (a.district,))]
             for r in res:
                 print(f"{r['area']} vs Hansen {r['hansen_version']} (min patch {r['min_patch_ha']} ha):")
                 for p in r["pairs"]:
@@ -303,6 +399,11 @@ def main(argv=None) -> int:
                           f"{p['pipeline_loss_ha']:8.2f} ha  Hansen {p['hansen_loss_ha']:8.2f} ha  strict P/R/F1 "
                           f"{_f(s_['precision'])}/{_f(s_['recall'])}/{_f(s_['f1'])}  30 m P/R/F1 "
                           f"{_f(t_['precision'])}/{_f(t_['recall'])}/{_f(t_['f1'])}")
+                    yt = p["year_tolerance_1"]
+                    s_, t_ = yt["strict"], yt["tolerant"]
+                    print(f"  {'':9s} +-1 year: Hansen {yt['hansen_years'][0]}-{yt['hansen_years'][1]} "
+                          f"{yt['hansen_loss_ha']:8.2f} ha  strict P/R/F1 {_f(s_['precision'])}/{_f(s_['recall'])}/"
+                          f"{_f(s_['f1'])}  30 m P/R/F1 {_f(t_['precision'])}/{_f(t_['recall'])}/{_f(t_['f1'])}")
         elif a.cmd == "label-sheet":
             if bool(a.district) == bool(a.run) or bool(a.run) != bool(a.aoi):
                 ap.error("label-sheet needs --district, or --run with --aoi")

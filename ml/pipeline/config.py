@@ -141,6 +141,58 @@ WORLDCOVER_URLS = {
 WORLDCOVER_VERSIONS = {2020: "v100", 2021: "v200"}
 
 
+# --- Challenge 4 forest mask, stage 4 (rule written on 2026-12-05 BEFORE any run with it) ---
+# Pairs that start before 2021: UNION of WorldCover 2020 (v100) and 2021 (v200) tree cover.
+# The two maps come from different algorithm versions; ESA states that differences
+# between them are partly algorithm effects, not real change, so WorldCover 2021 tree
+# pixels missing in 2020 are not evidence of new forest (ESA WorldCover 10 m 2021 v200
+# Product User Manual v2.0, and the v200 release notes: "the ESA WorldCover 10m 2021 v200
+# product ... is produced using an improved algorithm version (v200) compared to the 2020
+# map"; https://zenodo.org/records/7254221). Pairs from 2021 on: WorldCover 2021 alone.
+# Forest-context filter on that mask (same WorldCover year(s) for every class used):
+#   a tree pixel stays only if (1) its 8-connected tree-cover patch, counted on the
+#   unfiltered tree cover over the whole processing grid, is >= C4_FOREST_MIN_PATCH_HA, AND
+#   (2) no cropland (40) or built-up (50) pixel of the same year(s) lies within
+#   C4_FOREST_FARM_DIST_M (distance between pixel centres; a pixel that is tree in one map
+#   and cropland/built-up in the other is at 0 m and is removed).
+# The values are fixed here and are not changed after seeing results.
+C4_MASK_UNION_BEFORE_2021 = True
+C4_FOREST_FILTER = True
+C4_FOREST_MIN_PATCH_HA = 5.0
+C4_FOREST_CONNECTIVITY = 8
+C4_FOREST_FARM_DIST_M = 30.0
+C4_FOREST_FARM_CLASSES = (40, 50)  # WorldCover cropland, built-up
+
+
+# --- Challenge 4 background normalisation of dNDVI (method change, pre-declared by the owner on
+# 2026-12-05 BEFORE any run with it; motivated by the region-wide drop of stable-forest NDVI in 2021
+# and 2025 found by validation.c4_radiometry, not by any labels; no threshold changed) ---
+# Per pair: background = median of dNDVI (NDVI_after - NDVI_before) over the pair's stable forest =
+# filtered forest mask & domain & NDVI valid in both years, EXCLUDING the pixels the unchanged
+# threshold flags as loss on the raw dNDVI (one pass). Detection then uses
+# dNDVI_rel = dNDVI - background with the unchanged DNDVI_THRESHOLD (-0.20) and minimum patch (0.5 ha).
+# The median is taken from a histogram with C4_BACKGROUND_BIN wide bins (whole study area).
+# python -m pipeline.challenge --raw-dndvi (with --out-name) keeps the raw variant for comparison.
+C4_DNDVI_NORMALISE = True
+C4_BACKGROUND_BIN = 0.0005
+
+
+def baseline_mask_years(period_start_year: int) -> tuple[int, ...]:
+    """WorldCover years whose tree cover forms the forest mask of a pair (stage-4 rule)."""
+    if period_start_year < 2021:
+        return (2020, 2021) if C4_MASK_UNION_BEFORE_2021 else (2020,)
+    return (2021,)
+
+
+def baseline_mask_label(period_start_year_or_key: int) -> str:
+    years = baseline_mask_years(period_start_year_or_key)
+    base = " + ".join(f"WorldCover {y} {WORLDCOVER_VERSIONS[y]}" for y in years) + " tree cover"
+    if C4_FOREST_FILTER:
+        base += (f", forest-context filter (patch >= {C4_FOREST_MIN_PATCH_HA:g} ha, "
+                 f"> {C4_FOREST_FARM_DIST_M:g} m from cropland/built-up)")
+    return base
+
+
 def baseline_mask_year(period_start_year: int) -> int:
     """WorldCover year used as the forest-before mask of a pair (Challenge 4 rule).
 
@@ -325,7 +377,18 @@ C4_PLAUSIBLE_FOREST_B08 = (0.05, 0.8)
 # Ancillary data for the presumed cause (pipeline/cause.py).
 FIRMS_AREA_URL = "https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/{source}/{area}/{days}/{date}"
 FIRMS_SOURCES = ("MODIS_SP", "VIIRS_SNPP_SP", "VIIRS_NOAA20_SP")
-FIRMS_MAX_DAYS = 5  # the FIRMS area API accepts a day range of 1..5 only ("Invalid day range. Expects [1..5]")
+FIRMS_MAX_DAYS = 5  # the area API accepts 1..5 days per request (answer of 2026-12-05: "Expects [1..5]")
+FIRMS_WORKERS = 4  # parallel requests; the key allows 5000 transactions per 10 minutes
+# One 5-day area request costs about 10 transactions (measured 2026-12-05: 515 requests = 4995), so a
+# district (3 sources x ~524 requests) needs about three 10-minute windows. Requests go in batches that fit
+# the free transactions of the key status (FIRMS_STATUS_URL); while none are free the fetch waits
+# FIRMS_LIMIT_WAIT_S between status checks (no data requests), for at most FIRMS_LIMIT_MAX_WAIT_S.
+# Retrying data requests while over the limit keeps the key over it (and FIRMS then answers "Invalid MAP_KEY").
+FIRMS_STATUS_URL = "https://firms.modaps.eosdis.nasa.gov/mapserver/mapkey_status/?MAP_KEY={key}"
+FIRMS_COST_PER_REQUEST = 10
+FIRMS_MARGIN = 100
+FIRMS_LIMIT_WAIT_S = 60.0
+FIRMS_LIMIT_MAX_WAIT_S = 3 * 3600.0
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 OVERPASS_URLS = (OVERPASS_URL, "https://overpass.kumi.systems/api/interpreter")  # main instance, then a mirror
 OVERPASS_ATTEMPTS = 3

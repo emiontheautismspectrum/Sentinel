@@ -85,7 +85,8 @@ def _ctx(loss_blocks: dict[int, tuple], pairs):
             m[r0:r1, c0:c1] = True
         loss |= (m.astype(np.uint16) << p.idx)
         flat = np.flatnonzero(m)
-        values[p.idx] = (flat, np.full(flat.size, -0.5, np.float32), np.full(flat.size, 0.05, np.float32))
+        values[p.idx] = (flat, np.full(flat.size, -0.5, np.float32), np.full(flat.size, 0.05, np.float32),
+                         np.full(flat.size, 0.02, np.float32))
     s = Series(pairs, loss.copy(), np.full(grid.shape, 0xFF, np.uint16), loss, 0.1, -0.2, values)
     return outputs.Context(prep, s, config.C4_SEASON, Hotspots(False, [], [], "test"), Roads(False, None, 0, "test"))
 
