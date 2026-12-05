@@ -19,7 +19,7 @@ from pathlib import Path
 import psycopg
 import redis
 
-import firms
+import causes
 from pipeline import config, run
 from pipeline.errors import PipelineError
 
@@ -30,7 +30,6 @@ QUEUE = "jobs:analysis"
 MODEL = os.environ.get("ML_MODEL", config.MODEL_DEFAULT)  # threshold | rf
 RF_VERSION = os.environ.get("ML_RF_VERSION", config.RF_VERSION)
 LOCAL_OFFSET = os.environ.get("ML_LOCAL_OFFSET", config.LOCAL_OFFSET_DEFAULT)  # auto | 0 | -1000
-FIRMS_KEY = os.environ.get("FIRMS_MAP_KEY") or None
 MAX_ERROR_LEN = 1000
 
 # pipeline.run.step name prefix -> (progress % when the step starts, stage text for the UI).
@@ -140,8 +139,8 @@ def save_result(conn: psycopg.Connection, job_id: str, out_dir: Path, job: dict)
     model_version = result["model"]["version"]
     warnings = list(result.get("warnings") or [])
     features = result["polygons"]["features"]
-    causes, firms_warnings = firms.causes_for_result(FIRMS_KEY, features, job["before"], job["after"])
-    warnings += firms_warnings
+    found, cause_warnings = causes.causes_for_result(features, out_dir, job["before"], job["after"])
+    warnings += cause_warnings
 
     with conn.transaction():
         conn.execute("DELETE FROM loss_polygon WHERE job_id = %s", (job_id,))
@@ -152,15 +151,18 @@ def save_result(conn: psycopg.Connection, job_id: str, out_dir: Path, job: dict)
             (job_id, stats["forest_area_ha"], stats["loss_area_ha"], stats["loss_percent"],
              json.dumps(layers), json.dumps(warnings)),
         )
-        for feat, cause in zip(features, causes or [None] * len(features)):
+        for feat, cause in zip(features, found or [None] * len(features)):
             props = feat.get("properties") or {}
             # ST_Dump keeps the Polygon column type even if a feature is a MultiPolygon
             conn.execute(
-                """INSERT INTO loss_polygon (job_id, geom, area_ha, cause, became, confidence)
-                   SELECT %s, d.geom, %s, %s, %s, %s
+                """INSERT INTO loss_polygon (job_id, geom, area_ha, cause, cause_confidence, cause_evidence,
+                                            became, confidence)
+                   SELECT %s, d.geom, %s, %s, %s, %s, %s, %s
                    FROM ST_Dump(ST_SetSRID(ST_GeomFromGeoJSON(%s::text), 4326)) d""",
-                (job_id, props.get("area_ha"), cause or props.get("cause"), props.get("became"),
-                 props.get("confidence"), json.dumps(feat["geometry"])),
+                (job_id, props.get("area_ha"),
+                 cause.presumed_cause if cause else props.get("cause"),
+                 cause.cause_confidence if cause else None, cause.cause_evidence if cause else None,
+                 props.get("became"), props.get("confidence"), json.dumps(feat["geometry"])),
             )
         conn.execute(
             "UPDATE analysis_job SET status = 'done', finished_at = now(), model_version = %s, error = NULL "

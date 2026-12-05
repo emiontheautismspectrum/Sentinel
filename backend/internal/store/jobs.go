@@ -111,6 +111,8 @@ func (s *Store) GetResult(ctx context.Context, id uuid.UUID) (Result, error) {
 		       (SELECT jsonb_build_object('type', 'FeatureCollection', 'features', COALESCE(jsonb_agg(
 		           jsonb_build_object('type', 'Feature', 'geometry', ST_AsGeoJSON(p.geom)::jsonb,
 		             'properties', jsonb_build_object('area_ha', p.area_ha, 'cause', p.cause,
+		                                              'cause_confidence', p.cause_confidence,
+		                                              'cause_evidence', p.cause_evidence,
 		                                              'became', p.became, 'confidence', p.confidence))), '[]'::jsonb))
 		        FROM loss_polygon p WHERE p.job_id = j.id)
 		FROM analysis_job j

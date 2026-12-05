@@ -325,7 +325,7 @@ C4_PLAUSIBLE_FOREST_B08 = (0.05, 0.8)
 # Ancillary data for the presumed cause (pipeline/cause.py).
 FIRMS_AREA_URL = "https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/{source}/{area}/{days}/{date}"
 FIRMS_SOURCES = ("MODIS_SP", "VIIRS_SNPP_SP", "VIIRS_NOAA20_SP")
-FIRMS_MAX_DAYS = 10  # the area API returns at most 10 days per request
+FIRMS_MAX_DAYS = 5  # the FIRMS area API accepts a day range of 1..5 only ("Invalid day range. Expects [1..5]")
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 OVERPASS_URLS = (OVERPASS_URL, "https://overpass.kumi.systems/api/interpreter")  # main instance, then a mirror
 OVERPASS_ATTEMPTS = 3

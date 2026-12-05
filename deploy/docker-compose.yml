@@ -61,17 +61,6 @@ services:
       redis: { condition: service_healthy }
       api: { condition: service_healthy }
 
-  # Stub worker for frontend/API development without Copernicus access:
-  #   docker compose --profile fake up --build   (stop the real `worker` first)
-  worker-fake:
-    profiles: ["fake"]
-    build: ../ml
-    command: ["python", "fake_worker.py"]
-    environment: *worker-env
-    volumes:
-      - ../data:/data
-    depends_on: *worker-deps
-
   nginx:
     image: nginx:1.27
     ports:

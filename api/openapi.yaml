@@ -379,7 +379,9 @@ components:
           type: object
           properties:
             area_ha: { type: number }
-            cause: { type: string, enum: [fire, logging], nullable: true, description: "fire = NASA FIRMS detection near the patch; null if FIRMS was unavailable" }
+            cause: { type: string, enum: [fire, logging, degradation], nullable: true, description: "Presumed cause (rule-based, no field data): fire = dNBR burn signal or NASA FIRMS hotspot within 1 km; logging = strong NDVI drop and a compact shape or a road within 200 m; degradation = everything else. null if not determined." }
+            cause_confidence: { type: string, enum: [high, medium, low], nullable: true }
+            cause_evidence: { type: string, nullable: true, description: "One-line list of the values behind the cause, e.g. dNBR 0.31>=0.27; FIRMS 2 within 1 km" }
             became: { type: string, nullable: true, description: "Land-cover class after the loss (not produced yet, always null)" }
             confidence: { type: number, nullable: true, description: "Ranking score within one run, not a calibrated probability; null for the threshold model" }
 
