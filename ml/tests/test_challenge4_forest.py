@@ -329,3 +329,30 @@ def test_cause_recomputed_from_published_evidence():
         for other in (dndvi, dndvi + 0.08, dndvi - 0.08):
             got, want = ct._recause(props, other), cm.classify(other, dnbr, pp, fc, rd, dndbi)
             assert (got.presumed_cause, got.cause_confidence) == (want.presumed_cause, want.cause_confidence)
+
+
+def test_labelled_sheet_section(tmp_path):
+    from validation import challenge4_text as ct
+
+    pts = [{"id": f"P{i:03d}", "lon": 69.0 + i / 1000, "lat": 41.0, "stratum": "predicted_loss" if i <= 4 else
+            "predicted_no_loss", "pred_threshold": i <= 4} for i in range(1, 9)]
+    m = {"aoi": "c4_x_2023_2024", "pair": "2023_2024", "period_before": "2023-07-01/2023-08-31",
+         "period_after": "2024-07-01/2024-08-31", "allocation": {"predicted_loss": 4, "predicted_no_loss": 4},
+         "stratum_pixels": {"predicted_loss": 100, "predicted_no_loss": 10000}, "points": pts}
+    final = ["loss", "loss", "no_loss", "unsure", "no_loss", "no_loss", "no_loss", "loss"]
+    emi = {"P002": "no_loss", "P008": "", "P004": "loss"}  # her originals where the review records a difference
+
+    def write(name, rows, head):
+        (tmp_path / name).write_text("\n".join([head] + rows) + "\n", encoding="utf-8")
+
+    write("labels_c4_x_2023_2024.csv", [f"{p['id']},{p['lon']},{p['lat']},{lab}" for p, lab in zip(pts, final)],
+          "point_id,lon,lat,label")
+    write("claude_labels_c4_x_2023_2024.csv", [f"{p['id']},{lab}" for p, lab in zip(pts, final)], "point_id,label")
+    write("label_review_c4_x_2023_2024.csv", [f"{k},{v},{final[int(k[1:]) - 1]},{final[int(k[1:]) - 1]},x"
+                                               for k, v in emi.items()], "point_id,emi_original,claude_blind,final,note")
+    text = "\n".join(ct._labelled_sheet(tmp_path, m))
+    assert "covers only pair 2023_2024" in text and "Claude, an AI" in text and "after seeing the AI's labels" in text
+    assert "accepted the AI's label on 3 of 3" in text and "Emi left P008 empty" in text
+    assert "| predicted_loss | 100 | 4 | 3 | 2 | 1 |" in text  # final labels: 3 used, 2 loss, 1 unsure
+    assert "1 is (P008)" in text  # the only loss point of predicted_no_loss in the final labels
+    assert ct._labelled_sheet(tmp_path / "missing", m) is None

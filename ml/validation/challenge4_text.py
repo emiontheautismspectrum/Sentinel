@@ -541,6 +541,99 @@ def _district_section(load, d: str) -> str:
     return "\n".join(lines)
 
 
+def _labelled_sheet(sheet_dir: Path, m: dict) -> list[str] | None:
+    """Bostanlyk Level 1 from a labelled sheet: final labels, the first interpreter's original labels
+    (the final ones, except where label_review_*.csv records her original label), the AI interpreter's
+    blind labels, agreement and the stratified estimates. None if the sheet is not labelled."""
+    from validation import reference_points as rp
+
+    aoi = m["aoi"]
+    final_p, review_p, ai_p = (sheet_dir / f"labels_{aoi}.csv", sheet_dir / f"label_review_{aoi}.csv",
+                               sheet_dir / f"claude_labels_{aoi}.csv")
+    if not (final_p.exists() and review_p.exists() and ai_p.exists()):
+        return None
+    final, ai = rp.read_labels(final_p), rp.read_labels(ai_p)
+    with review_p.open(encoding="utf-8-sig", newline="") as fh:
+        review = list(csv.DictReader(fh))
+    first = dict(final)
+    first.update({r["point_id"].strip(): (r["emi_original"] or "").strip() for r in review})
+    ids = [p["id"] for p in m["points"]]
+    stratum = {p["id"]: p["stratum"] for p in m["points"]}
+    N = m["stratum_pixels"]
+    accept_ai = sum(r["final"].strip() == r["claude_blind"].strip() for r in review)
+    final_is_ai = all(final.get(i, "") == ai.get(i, "") for i in ids)
+    unlabelled_first = sorted(i for i in ids if not first.get(i))
+
+    def counts(lab, h):
+        sel = [i for i in ids if stratum[i] == h]
+        return (len(sel), sum(lab.get(i) in ("loss", "no_loss") for i in sel), sum(lab.get(i) == "loss" for i in sel),
+                sum(lab.get(i) == "unsure" for i in sel))
+
+    rows, mrows, est = [], [], {}
+    for h in sorted(N):
+        n, used, loss, uns = counts(final, h)
+        rows.append([h, f"{N[h]:,}", n, used, loss, uns])
+    for name, lab in (("Final (adjudicated)", final), ("Emi's original labels (sensitivity)", first)):
+        r = est[name] = rp.estimate(m["points"], lab, N)
+        t = r["models"]["threshold"]
+        used = " / ".join(str(counts(lab, h)[1]) for h in sorted(N))
+        sh = r.get("reference_loss_share") or {}
+        mrows.append([name, f"{r['points_used']} ({used})", f"{_f(t['precision'])} {_ci(t['precision_ci'])}",
+                      f"{_f(t['recall'])} {_ci(t['recall_ci'])}", f"{_f(t['f1'])} {_ci(t['f1_ci'])}",
+                      f"{_f(sh.get('estimate'), 4)} {_ci(sh.get('ci'))}"])
+    arows, kappa = [], {}
+    for scope, sel in [("all points", ids)] + [(h, [i for i in ids if stratum[i] == h]) for h in sorted(N)]:
+        a = rp.agreement(first, ai, sel)
+        kappa[scope] = a["kappa"]
+        pct = f"{a['both_decided_agree'] / a['both_decided']:.1%}" if a["both_decided"] else "n/a"
+        arows.append([scope, a["points"], a["both_decided"], f"{a['both_decided_agree']} ({pct})",
+                      _f(a["kappa"], 2) if a["kappa"] is not None else "undefined"])
+    a_all = rp.agreement(first, ai, ids)
+    cross = ", ".join(" / ".join(x or "empty" for x in k.split("|")) + f": {v}" for k, v in a_all["table"].items() if v)
+    no_loss_loss = sorted(i for i in ids if stratum[i] == "predicted_no_loss" and final.get(i) == "loss")
+    first_no_loss_loss = sorted(i for i in ids if stratum[i] == "predicted_no_loss" and first.get(i) == "loss")
+    ef, eo = est["Final (adjudicated)"], est["Emi's original labels (sensitivity)"]
+    share_f = (ef.get("reference_loss_share") or {}).get("estimate")
+    rec_f, rec_o = ef["models"]["threshold"]["recall"], eo["models"]["threshold"]["recall"]
+    k_pl = kappa.get("predicted_loss")
+    reading = (
+        "Reading: precision is the only usable number. Recall depends on whether any point of the predicted_no_loss "
+        f"stratum ({N.get('predicted_no_loss', 0):,} pixels against {N.get('predicted_loss', 0):,} mapped as loss) "
+        f"is loss: in the final labels {len(no_loss_loss)} "
+        + (f"is ({', '.join(no_loss_loss)})" if no_loss_loss else "are")
+        + f", which puts reference loss at {_f(share_f, 3)} of the domain and recall at {_f(rec_f, 3)}; in Emi's "
+        f"original labels {len(first_no_loss_loss)} "
+        + ("are" if len(first_no_loss_loss) != 1 else "is") + f", and recall is {_f(rec_o, 3)}. Neither recall is "
+        "constrained (see the intervals).")
+    if k_pl is not None and k_pl < 0.2:
+        reading += (f" Inside predicted_loss the two interpreters agree no better than chance (kappa {_f(k_pl, 2)}), "
+                    "so precision itself depends on who labelled.")
+    return [
+        "", f"Bostanlyk Level 1, sheet `{aoi}` ({len(ids)} points spread over the forest domain of the district run, "
+        f"strata {m['allocation']}). **The estimate covers only pair {m['pair']}** ({m['period_before']} vs "
+        f"{m['period_after']}, July-August composites), not the other annual pairs, the 2018->2025 pair or the "
+        "dated layer.", "",
+        f"Interpreters: Emi (human) and **Claude, an AI**, as second interpreter (labels recorded, per the owner, "
+        "blind and before reading Emi's file). They differ on "
+        f"{len(review)} points; **Emi adjudicated all of them after seeing the AI's labels** and accepted the AI's "
+        f"label on {accept_ai} of {len(review)}. "
+        + ("The final labels are therefore the AI's labels on every point" if final_is_ai else
+           "The final labels differ from the AI's on some points")
+        + (f" (Emi left {', '.join(unlabelled_first)} empty)." if unlabelled_first else ".")
+        + " Emi's original labels below are the final labels except at the review points, where "
+        f"`{review_p.name}` records her original label.", "",
+        "Points per stratum (final labels; unsure points are excluded from the estimates):", "",
+        _table(["Stratum", "Pixels", "Points", "Used (loss + no_loss)", "Loss", "Unsure"], rows), "",
+        "Threshold model, stratified design-based estimates (Stehman 2014; `validation.reference_points`), 95 % "
+        "Wilson intervals with the effective sample size, F1 by stratified bootstrap:", "",
+        _table(["Labels", "Points used (predicted_loss / predicted_no_loss)", "Precision", "Recall", "F1",
+                "Reference loss share of the domain"], mrows), "",
+        "Agreement of Emi's original labels with the AI's blind labels (sample counts, not area-weighted; Cohen's "
+        "kappa on the points both decided; it is 0 when one interpreter used a single label on them):", "",
+        _table(["Scope", "Points", "Both decided", "Agree", "Cohen's kappa"], arows), "",
+        f"Cross table, Emi / AI: {cross}.", "", reading]
+
+
 def _manual_section(load, zaamin_ref: Path | None) -> str:
     lines = ["### Manual validation", ""]
     ref = load(zaamin_ref) if zaamin_ref and zaamin_ref.exists() else None
@@ -566,6 +659,11 @@ def _manual_section(load, zaamin_ref: Path | None) -> str:
                  f"the `{m.get('area')}` AOI (16 km2 inside the Bostanlyk district, run `{m.get('run')}`; the "
                  "district run was not started, see the estimate above)")
         old = sorted(p_.name for p_ in (config.LABEL_SHEET_DIR / "_superseded").glob("c4_*") if p_.is_dir())
+        done = _labelled_sheet(sheets[-1].parent, m) if m.get("area_kind") == "district" else None
+        if done:
+            lines += done + (["", f"Sheets made from earlier predictions are kept, unlabelled, in "
+                              f"`data/label_sheets/_superseded/` ({', '.join(old)}); do not label them."] if old else [])
+            return "\n".join(lines)
         lines += ["", f"Bostanlyk: a new sheet `{sheets[-1].parent.name}` from {where}: {len(m['points'])} points, "
                       f"strata {m['allocation']}, pair {m['period_before']} vs {m['period_after']}, July-August "
                       f"composites, min patch {m['min_patch_ha']} ha, pair chosen as {m['pair_choice']}. "
@@ -600,6 +698,10 @@ def _archa_section(load) -> str:
 
 LIMITS = """### Limitations (Challenge 4)
 
+- **Bostanlyk manual accuracy is one pair and AI-labelled.** It covers pair 2023_2024 only (60 points); the second
+  interpreter is an AI (Claude), Emi adjudicated every disagreement after seeing its labels, and the final labels
+  equal the AI's. The two interpreters agree at chance level on the predicted-loss points, so precision depends on
+  who labelled (see Manual validation), and recall is not constrained by 60 points.
 - **Presumed cause without field data.** Fire / logging / degradation come from fixed rules on dNBR, dNDVI, shape,
   roads and fire hotspots, written before the results and never checked on the ground or tuned. One deviation:
   in stage 4 the logging rule reads the background-normalised dNDVI, which was declared only after the runs (see
