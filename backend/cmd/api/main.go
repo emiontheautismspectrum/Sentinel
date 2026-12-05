@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
@@ -60,19 +59,16 @@ func run() error {
 		}
 	}
 
-	// Challenge 4 districts: bundled results first (kept if already present), then everything in the volume.
-	districtsDir := filepath.Join(cfg.ResultsDir, "challenge4")
-	if err := store.CopyLayers(seed.Districts(), seed.DistrictsRoot, districtsDir); err != nil {
-		return err
-	}
-	if n, err := st.ImportDistricts(ctx, districtsDir); err != nil {
+	// Challenge 4 districts: pre-computed by the ML side (outputs/challenge4/<name>/), imported without openEO.
+	if n, err := st.ImportDistricts(ctx, cfg.DistrictsDir); err != nil {
 		return err
 	} else if n > 0 {
-		slog.Info("district results loaded", "count", n)
+		slog.Info("district results loaded", "count", n, "dir", cfg.DistrictsDir)
 	}
 
 	q := queue.New(cfg.RedisAddr)
 	defer q.Close()
+	q.PurgeCache(ctx, "districts:") // the importer may have changed what the folder holds
 
 	go scheduler.New(st, q, cfg.SchedulerTick, cfg.JobTimeout).Run(ctx)
 

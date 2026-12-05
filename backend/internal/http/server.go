@@ -46,6 +46,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/monitors/{id}", s.deleteMonitor)
 	mux.HandleFunc("GET /api/districts", s.listDistricts)
 	mux.HandleFunc("GET /api/districts/{name}/result", s.getDistrictResult)
+	mux.HandleFunc("GET /api/districts/{name}/loss", s.getDistrictLoss)
 	mux.HandleFunc("GET /api/territory", s.territory)
 	mux.HandleFunc("GET /api/dates", s.dates)
 	mux.HandleFunc("GET /api/plots", s.plots)

@@ -356,6 +356,12 @@ func TestDistrictsImportAndEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = os.WriteFile(filepath.Join(good, "result.json"), example, 0o644)
+	loss := `{"type":"FeatureCollection","features":[
+	 {"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[71.0,40.9],[71.01,40.9],[71.01,40.91],[71.0,40.91],[71.0,40.9]]]},
+	  "properties":{"year":2021,"area_ha":6.5,"presumed_cause":"logging","cause_confidence":"high","construction_signal":true}},
+	 {"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[72.0,41.0],[72.01,41.0],[72.01,41.01],[72.0,41.01],[72.0,41.0]]]},
+	  "properties":{"year":null,"area_ha":1.2,"presumed_cause":"fire","cause_confidence":"medium","construction_signal":false}}]}`
+	_ = os.WriteFile(filepath.Join(good, "loss_zaamin.geojson"), []byte(loss), 0o644)
 	_ = os.WriteFile(filepath.Join(bad, "result.json"), []byte(`{"schema_version":"1.0"}`), 0o644)
 
 	n, err := e.st.ImportDistricts(ctx, root)
@@ -370,12 +376,53 @@ func TestDistrictsImportAndEndpoints(t *testing.T) {
 	if doc["schema_version"] != "1.1" || len(doc["periods"].([]any)) == 0 {
 		t.Fatalf("result: %v", doc["schema_version"])
 	}
+	// loss polygons live in PostGIS and can be filtered
+	count := func(q string) (int, string) {
+		code, hdr, b := e.do("GET", "/api/districts/zaamin/loss"+q, nil)
+		if code != 200 {
+			t.Fatalf("loss%s: %d %s", q, code, b)
+		}
+		var fc struct{ Features []map[string]any }
+		_ = json.Unmarshal(b, &fc)
+		return len(fc.Features), hdr.Get("X-Total-Count")
+	}
+	if n, tot := count(""); n != 2 || tot != "2" {
+		t.Fatalf("all loss: %d %s", n, tot)
+	}
+	if n, _ := count("?year=2021"); n != 1 {
+		t.Fatalf("year filter: %d", n)
+	}
+	if n, _ := count("?cause=fire"); n != 1 {
+		t.Fatalf("cause filter: %d", n)
+	}
+	if n, _ := count("?min_area_ha=5"); n != 1 {
+		t.Fatalf("size filter: %d", n)
+	}
+	if n, _ := count("?bbox=70.9,40.8,71.1,41.0"); n != 1 {
+		t.Fatalf("bbox filter: %d", n)
+	}
+	if n, _ := count("?limit=1"); n != 1 {
+		t.Fatalf("limit: %d", n)
+	}
+	e.json("GET", "/api/districts/zaamin/loss?cause=x", nil, 400)
+	e.json("GET", "/api/districts/zaamin/loss?bbox=1,2", nil, 400)
+	e.json("GET", "/api/districts/nope/loss", nil, 404)
+	if _, _, b := e.do("GET", "/api/districts/zaamin/loss?year=2021", nil); !strings.Contains(string(b), `"construction_signal": true`) {
+		t.Fatalf("construction_signal not passed through: %s", b)
+	}
 	e.json("GET", "/api/districts/nope/result", nil, 404)
 	e.json("GET", "/api/districts/..%2Fetc/result", nil, 404)
 	// importing again updates instead of failing
 	if n, err := e.st.ImportDistricts(ctx, root); err != nil || n != 1 {
 		t.Fatalf("re-import: %d %v", n, err)
 	}
+	// removing a district folder removes it from the API
+	_ = os.RemoveAll(good)
+	if n, err := e.st.ImportDistricts(ctx, root); err != nil || n != 0 {
+		t.Fatalf("after removal: %d %v", n, err)
+	}
+	e.rdb.Del(ctx, "districts:list", "districts:result:zaamin") // what main() does via PurgeCache after the import
+	e.json("GET", "/api/districts/zaamin/result", nil, 404)
 	// a missing folder is not an error (no district results provided)
 	if n, err := e.st.ImportDistricts(ctx, filepath.Join(root, "missing")); err != nil || n != 0 {
 		t.Fatalf("missing root: %d %v", n, err)

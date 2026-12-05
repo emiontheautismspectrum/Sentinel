@@ -78,7 +78,7 @@ The full contract is [`api/openapi.yaml`](api/openapi.yaml) (OpenAPI 3, validate
 | Analyses | `POST/GET /analyses`, `GET /analyses/{id}`, `GET /analyses/{id}/result`, `POST /analyses/{id}/cancel` |
 | Monitoring | `POST/GET /monitors`, `GET/PATCH/DELETE /monitors/{id}`, `GET /alerts`, `PATCH /alerts/{id}`, `POST /alerts/read-all` |
 | NDVI territory | `GET /territory`, `GET /dates`, `GET /aois/{id}/ndvi-analysis?from=&to=`, `GET /plots`, `GET /ndvi-tasks/{id}` |
-| Challenge 4 | `GET /districts`, `GET /districts/{name}/result` (schema 1.1) |
+| Challenge 4 | `GET /districts`, `GET /districts/{name}/result` (schema 1.1), `GET /districts/{name}/loss?year=&cause=&min_area_ha=&bbox=&limit=` |
 | Health | `GET /health` |
 
 Lists accept `limit` and `offset` and return the total in `X-Total-Count`. Errors share one format:
@@ -86,11 +86,25 @@ Lists accept `limit` and `offset` and return the total in `X-Total-Count`. Error
 
 ## Challenge 4 districts
 
-Whole-district annual loss 2018-2025 (Zaamin, Bostanlyk) takes hours of Copernicus processing, so it is computed
-offline with `python -m pipeline.challenge` (see [`ml/README.md`](ml/README.md)) and **served read-only**. At API start
-every `data/results/challenge4/<name>/result.json` (schema 1.1) is validated and loaded; results bundled under
-`backend/seed/districts/<name>/` are copied into the volume first. Map layers and downloads are served by Nginx under
-`/layers/challenge4/<name>/`. The API never starts a district computation.
+Whole-district annual loss 2018-2025 (Zaamin, Bostanlyk, about 1400 km² each) takes hours of Copernicus processing and
+credits, so it is computed offline by the ML side (`python -m pipeline.challenge`, see [`ml/README.md`](ml/README.md)) and
+**imported, never computed by the API**. Expected layout, committed by the ML side:
+
+```
+outputs/challenge4/<name>/result.json            # schema 1.1
+outputs/challenge4/<name>/loss_<name>.geojson    # loss polygons (year, presumed_cause, construction_signal, ...)
+outputs/challenge4/<name>/layers/*.png, summary_*.csv, *.tif, README
+```
+
+At every API start the folder is read (mounted read-only at `/data/challenge4`, `DISTRICTS_DIR`): `result.json` is
+validated and stored as JSON, `loss_<name>.geojson` is loaded into PostGIS (`district_loss`), so `/districts/{name}/loss`
+filters by year, cause, size and bounding box in SQL. A district folder removed from `outputs/challenge4/` disappears from the
+API at the next start. The import takes seconds and needs no openEO. Layers and downloads are served by Nginx under
+`/layers/challenge4/<name>/`. To load new results: put the folders in `outputs/challenge4/` and
+`docker compose -f deploy/docker-compose.yml restart api`.
+
+`construction_signal` (boolean per polygon) is the ML flag for clearing/construction evidence; such polygons keep
+`presumed_cause = logging`, so there is no fourth cause class. Show it on the map as a flag.
 
 ## ML pipeline
 
@@ -111,10 +125,10 @@ series, previews, and on request change zones between two dates and land-cover p
 ## Honest limits
 
 - A real Copernicus analysis takes 10-25 minutes; the demo uses pre-computed areas. Challenge 4 districts are
-  pre-computed, not computed by the API.
+  pre-computed by the ML side and imported, not computed by the API.
 - Area at most 100 km² and bounding box at most 200 km² (pipeline limits); centre must be at 30-50 N, 50-90 E.
-- `became` (what the land turned into, EuroSAT class in the original architecture) is **not implemented** and is always
-  `null`. A land-cover classifier needs a training set (EuroSAT, about 2 GB) that was not used here.
+- `became` (what the land turned into, EuroSAT class in the original architecture) is **not implemented** (`not implemented`:
+  an unverified field would do more harm than good) and is always `null`.
 - The cause is a **presumption** from spectral and contextual evidence (no field data). `logging` and `degradation`
   are not validated against ground truth. `confidence` of a polygon is a ranking score inside one run, not a probability
   (`null` for the threshold model).
@@ -155,4 +169,4 @@ The hackathon rules allow AI tools; the significant AI-generated parts are liste
 
 ## Team
 
-Backend and infrastructure: _fill in_. ML: _fill in_. Frontend: _fill in_.
+Backend and infrastructure: Haitov Ozodbek. ML: Kalashnikov Emil. Frontend: Tarasov Arseniy. Pitch: Ismailov Iskandar

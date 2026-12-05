@@ -295,6 +295,27 @@ paths:
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/DistrictSummary" } } } } }
 
+  /districts/{name}/loss:
+    get:
+      summary: Loss polygons of a Challenge 4 district (from PostGIS), filterable
+      description: >
+        GeoJSON FeatureCollection sorted by area, largest first. Each feature carries the properties of the ML output,
+        including `presumed_cause`, `cause_confidence`, `cause_evidence` and `construction_signal` (boolean: the ML found
+        clearing/construction evidence; the cause stays `logging`, show it as a flag). `year` is null for polygons
+        found only in the long 2018-2025 pair. Total number of matches in `X-Total-Count`.
+      operationId: getDistrictLoss
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+        - { name: year, in: query, required: false, schema: { type: integer } }
+        - { name: cause, in: query, required: false, schema: { type: string, enum: [fire, logging, degradation] } }
+        - { name: min_area_ha, in: query, required: false, schema: { type: number, minimum: 0 } }
+        - { name: bbox, in: query, required: false, schema: { type: string }, description: "west,south,east,north" }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 20000, default: 5000 } }
+      responses:
+        "200": { description: OK, headers: { X-Total-Count: { schema: { type: integer } } }, content: { application/json: { schema: { type: object } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /districts/{name}/result:
     get:
       summary: Result of a district, schema version 1.1

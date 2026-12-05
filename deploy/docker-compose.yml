@@ -31,8 +31,10 @@ services:
       ML_MODEL: ${ML_MODEL:-rf}
       RESULTS_DIR: /data/results
       API_TOKEN: ${API_TOKEN:-}
+      DISTRICTS_DIR: /data/challenge4
     volumes:
       - ../data:/data
+      - ../outputs/challenge4:/data/challenge4:ro   # Challenge 4 results from the ML side
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -75,6 +77,7 @@ services:
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ../data/results:/data/results:ro
+      - ../outputs/challenge4:/data/challenge4:ro
     depends_on:
       api: { condition: service_healthy }
     healthcheck:

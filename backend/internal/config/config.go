@@ -21,6 +21,7 @@ type Config struct {
 	HealthTimeout time.Duration
 	SeedDemo      bool   // load the bundled demo areas into an empty database
 	ModelVersion  string // model the worker runs (cache key): threshold_v1 | <ML_RF_VERSION>
+	DistrictsDir  string // Challenge 4 results (outputs/challenge4/<name>/result.json), imported at start
 	APIToken      string // when set, every /api request except /api/health needs Authorization: Bearer <token>
 }
 
@@ -33,6 +34,7 @@ func Load() (Config, error) {
 		HealthTimeout: 2 * time.Second,
 		SeedDemo:      getenv("SEED_DEMO", "true") != "false",
 		APIToken:      os.Getenv("API_TOKEN"),
+		DistrictsDir:  getenv("DISTRICTS_DIR", "/data/challenge4"),
 	}
 	if getenv("ML_MODEL", "threshold") == "rf" {
 		c.ModelVersion = getenv("ML_RF_VERSION", "rf_v1")

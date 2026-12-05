@@ -60,6 +60,7 @@ func (s *Store) ImportDistricts(ctx context.Context, root string) (int, error) {
 		return 0, err
 	}
 	n := 0
+	loadedNames := []string{}
 	for _, e := range entries {
 		if !e.IsDir() || !ValidDistrictName(e.Name()) {
 			continue
@@ -86,9 +87,111 @@ func (s *Store) ImportDistricts(ctx context.Context, root string) (int, error) {
 			e.Name(), string(b), km2, d.PeriodBefore, d.PeriodAfter); err != nil {
 			return n, fmt.Errorf("district %s: %w", e.Name(), err)
 		}
+		loaded, err := s.importLoss(ctx, root, e.Name())
+		if err != nil {
+			return n, fmt.Errorf("district %s loss polygons: %w", e.Name(), err)
+		}
+		slog.Info("district loaded", "district", e.Name(), "loss_polygons", loaded)
+		loadedNames = append(loadedNames, e.Name())
 		n++
 	}
+	// The folder is the source of truth: a district whose result is gone from it disappears from the API too.
+	if _, err := s.pool.Exec(ctx, `DELETE FROM district_result WHERE name <> ALL($1::text[])`, loadedNames); err != nil {
+		return n, err
+	}
 	return n, nil
+}
+
+type lossCollection struct {
+	Features []struct {
+		Geometry   json.RawMessage `json:"geometry"`
+		Properties map[string]any  `json:"properties"`
+	} `json:"features"`
+}
+
+// importLoss replaces the loss polygons of a district with loss_<name>.geojson (PostGIS rows).
+// A missing file is fine (the result.json alone is enough for the map); returns the row count.
+func (s *Store) importLoss(ctx context.Context, root, name string) (int, error) {
+	b, err := os.ReadFile(filepath.Join(root, name, "loss_"+name+".geojson"))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var fc lossCollection
+	if err := json.Unmarshal(b, &fc); err != nil {
+		return 0, fmt.Errorf("loss geojson: %w", err)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `DELETE FROM district_loss WHERE district=$1`, name); err != nil {
+		return 0, err
+	}
+	for _, f := range fc.Features {
+		props, _ := json.Marshal(f.Properties)
+		year, _ := f.Properties["year"].(float64) // JSON numbers; null/absent -> 0 -> stored as NULL below
+		area, _ := f.Properties["area_ha"].(float64)
+		cause, _ := f.Properties["presumed_cause"].(string)
+		conf, _ := f.Properties["cause_confidence"].(string)
+		var cons *bool
+		if v, ok := f.Properties["construction_signal"].(bool); ok {
+			cons = &v
+		}
+		var y *int
+		if year != 0 {
+			yy := int(year)
+			y = &yy
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO district_loss (district, geom, year, area_ha, presumed_cause, cause_confidence, construction_signal, properties)
+			VALUES ($1, ST_SetSRID(ST_GeomFromGeoJSON($2::text), 4326), $3, $4, NULLIF($5,''), NULLIF($6,''), $7, $8::jsonb)`,
+			name, string(f.Geometry), y, area, cause, conf, cons, string(props)); err != nil {
+			return 0, err
+		}
+	}
+	return len(fc.Features), tx.Commit(ctx)
+}
+
+// LossFilter narrows GET /districts/{name}/loss.
+type LossFilter struct {
+	Year  *int
+	Cause string
+	MinHa float64
+	BBox  *[4]float64 // west, south, east, north
+	Limit int
+}
+
+// DistrictLoss returns loss polygons as a GeoJSON FeatureCollection and the number of matching rows.
+func (s *Store) DistrictLoss(ctx context.Context, name string, f LossFilter) (json.RawMessage, int, error) {
+	var bbox []float64
+	if f.BBox != nil {
+		bbox = f.BBox[:]
+	}
+	const where = `district = $1 AND ($2::int IS NULL OR year = $2) AND ($3 = '' OR presumed_cause = $3)
+		AND area_ha >= $4 AND ($5::float8[] IS NULL OR geom && ST_MakeEnvelope($5[1], $5[2], $5[3], $5[4], 4326))`
+	var total int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM district_loss WHERE `+where, name, f.Year, f.Cause, f.MinHa, bbox).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	var fc json.RawMessage
+	err := s.pool.QueryRow(ctx, `
+		SELECT jsonb_build_object('type', 'FeatureCollection', 'features', COALESCE(jsonb_agg(
+		  jsonb_build_object('type', 'Feature', 'geometry', ST_AsGeoJSON(geom)::jsonb, 'properties', properties)
+		  ORDER BY area_ha DESC), '[]'::jsonb))
+		FROM (SELECT geom, properties, area_ha FROM district_loss WHERE `+where+` ORDER BY area_ha DESC LIMIT $6) t`,
+		name, f.Year, f.Cause, f.MinHa, bbox, f.Limit).Scan(&fc)
+	return fc, total, err
+}
+
+// DistrictExists reports whether a district result is loaded.
+func (s *Store) DistrictExists(ctx context.Context, name string) (bool, error) {
+	var ok bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM district_result WHERE name=$1)`, name).Scan(&ok)
+	return ok, err
 }
 
 // DistrictSummary is one row of GET /districts.

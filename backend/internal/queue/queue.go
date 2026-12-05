@@ -63,3 +63,11 @@ func (q *Queue) CacheGet(ctx context.Context, key string) ([]byte, bool) {
 func (q *Queue) CacheSet(ctx context.Context, key string, body []byte, ttl time.Duration) {
 	_ = q.rdb.Set(ctx, key, body, ttl).Err()
 }
+
+// PurgeCache deletes cached responses whose key starts with prefix (used after district results are re-imported).
+func (q *Queue) PurgeCache(ctx context.Context, prefix string) {
+	iter := q.rdb.Scan(ctx, 0, prefix+"*", 100).Iterator()
+	for iter.Next(ctx) {
+		_ = q.rdb.Del(ctx, iter.Val()).Err()
+	}
+}

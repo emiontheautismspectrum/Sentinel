@@ -20,7 +20,7 @@ implemented and where it differs from the original plan.
 | `monitor`, `alert` | periodic monitoring and its alerts (one alert per job) |
 | `ndvi_timeseries`, `scene` | mean NDVI per observation date; per-date cloud share, preview and NDVI-map images |
 | `ndvi_task` | on-demand NDVI products: change zones between two dates, land-cover plots |
-| `district_result` | pre-computed Challenge 4 `result.json` (schema 1.1) |
+| `district_result`, `district_loss` | pre-computed Challenge 4 `result.json` (schema 1.1) and its loss polygons as PostGIS rows (year, cause, `construction_signal`) |
 
 Geometry stays in PostGIS; GeoJSON and areas are produced in SQL. Deleting an area cascades to everything that belongs to it.
 
@@ -37,7 +37,7 @@ Geometry stays in PostGIS; GeoJSON and areas are produced in SQL. Deleting an ar
   - **alerts:** a finished monitor job with loss above the monitor's threshold creates an alert.
 - Optional static bearer token (`API_TOKEN`), pagination with `X-Total-Count`, unified error format.
 - Migrations run at start (`go:embed`, advisory lock). An empty database receives the bundled demo (`SEED_DEMO`), and
-  `data/results/challenge4/*/result.json` is imported.
+  `outputs/challenge4/<name>/` (`result.json`, `loss_<name>.geojson`) is imported; folders that vanished are removed from the database.
 
 ## Worker (`ml/worker.py`)
 
@@ -56,7 +56,7 @@ A background thread touches a heartbeat file while Redis answers; it is the cont
 | Plan | Implemented |
 |---|---|
 | Area limit "not too large" | 100 km² (limit of the ML pipeline) |
-| `cause`: logging / fire / construction | `fire`, `logging`, `degradation` with a confidence and evidence; no construction class |
+| `cause`: logging / fire / construction | `fire`, `logging`, `degradation` (the official classes) with a confidence and evidence; construction is the boolean `construction_signal` on a `logging` polygon (Challenge 4) |
 | `became`: EuroSAT class | not implemented, always `null` |
 | 11-step pipeline, threshold and Random Forest | implemented in `ml/pipeline` (see `docs/validation.md`) |
 | Next.js frontend | outside this repository, contract in `api/openapi.yaml` |
