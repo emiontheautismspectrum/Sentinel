@@ -199,6 +199,7 @@ python -m validation.c4_context --run zaamin                         # land cove
 python -m validation.c4_mask_effect --district all                   # what the forest-context filter removes
 python -m validation.c4_radiometry --district all                    # yearly composite medians over stable forest
 python -m pipeline.challenge --district zaamin --no-forest-filter --out-name zaamin_nofilter   # comparison run
+python -m pipeline.challenge --district zaamin --raw-dndvi --out-name zaamin_rawdndvi   # without normalisation
 python -m validation.challenge4 hansen --run zaamin_nofilter --district zaamin            # the comparison run
 python -m validation.challenge4 hansen --district zaamin --common-with zaamin_nofilter   # before/after, same domain
 python -m validation.challenge4 report                              # "Challenge 4" section of docs/validation.md
@@ -223,6 +224,14 @@ the command never prompts and uses client credentials or the stored refresh toke
   algorithm versions, so pixels in one map only are not evidence of change (ESA
   WorldCover 2021 v200 user manual; https://zenodo.org/records/7254221). Stage 3 used
   WorldCover 2020 alone before 2021.
+- **Background normalisation of dNDVI** (stage 4, pre-declared, `config.C4_DNDVI_NORMALISE`):
+  per pair, the median dNDVI of stable forest (forest mask, domain, valid in both years,
+  minus the pixels the threshold flags on the raw dNDVI) is subtracted before the
+  unchanged -0.20 threshold and 0.5 ha minimum. It removes region-wide shifts such as
+  the 2021 and 2025 drop of forest NDVI (haze, drought, illumination); a real clearing
+  stays far below the background. Polygon `mean_dndvi` is then the relative value;
+  `run.json` / result `params.dndvi_background` give the subtracted median per pair.
+  `--raw-dndvi` (with `--out-name`) runs without it, for comparison.
 - **Forest-context filter** (fixed before any run with it): a tree pixel stays only if
   its 8-connected tree-cover patch is at least **5 ha** and no WorldCover cropland (40)
   or built-up (50) pixel of the same year(s) lies within **30 m**. It removes tree rows

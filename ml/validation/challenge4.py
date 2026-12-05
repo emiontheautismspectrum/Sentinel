@@ -190,6 +190,14 @@ def _hansen_eval(name: str, kind: str = "district", aoi: Path | None = None, dis
             "strict": {"confusion_matrix": cm, **scores(cm)},
             "tolerant": tolerant_tiled(pred, ref, domain, prep.tiles, g.pixel_size),
         })
+        # +-1 year dating tolerance: our year runs July-August to July-August, Hansen's is a calendar year
+        z0, z1 = max(y0 - 1, 2001), min(y1 + 1, config.HANSEN_LAST_YEAR)
+        ref_y = loss_label(hansen.lossyear, z0, z1)
+        cm_y = confusion(pred, ref_y, domain)
+        rows[-1]["year_tolerance_1"] = {
+            "hansen_years": [z0, z1], "hansen_loss_ha": round(float((ref_y & domain).sum()) * px_ha, 2),
+            "strict": {"confusion_matrix": cm_y, **scores(cm_y)},
+            "tolerant": tolerant_tiled(pred, ref_y, domain, prep.tiles, g.pixel_size)}
         if dec_c is not None:
             dom_c = prep.domain & bit(dec_c, p.idx)
             cm_c = confusion(pred, ref, dom_c)
@@ -391,6 +399,11 @@ def main(argv=None) -> int:
                           f"{p['pipeline_loss_ha']:8.2f} ha  Hansen {p['hansen_loss_ha']:8.2f} ha  strict P/R/F1 "
                           f"{_f(s_['precision'])}/{_f(s_['recall'])}/{_f(s_['f1'])}  30 m P/R/F1 "
                           f"{_f(t_['precision'])}/{_f(t_['recall'])}/{_f(t_['f1'])}")
+                    yt = p["year_tolerance_1"]
+                    s_, t_ = yt["strict"], yt["tolerant"]
+                    print(f"  {'':9s} +-1 year: Hansen {yt['hansen_years'][0]}-{yt['hansen_years'][1]} "
+                          f"{yt['hansen_loss_ha']:8.2f} ha  strict P/R/F1 {_f(s_['precision'])}/{_f(s_['recall'])}/"
+                          f"{_f(s_['f1'])}  30 m P/R/F1 {_f(t_['precision'])}/{_f(t_['recall'])}/{_f(t_['f1'])}")
         elif a.cmd == "label-sheet":
             if bool(a.district) == bool(a.run) or bool(a.run) != bool(a.aoi):
                 ap.error("label-sheet needs --district, or --run with --aoi")

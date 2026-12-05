@@ -52,6 +52,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--dry-run", action="store_true", help="estimate time and openEO credits of the district, then stop")
     p.add_argument("--no-forest-filter", action="store_true",
                    help="skip the forest-context filter (for comparison only; use with --out-name)")
+    p.add_argument("--raw-dndvi", action="store_true",
+                   help="threshold the raw dNDVI, without background normalisation (comparison only; use with --out-name)")
     p.add_argument("--fetch-only", action="store_true",
                    help="only download (cache) the composites of the requested years, no post-processing")
     p.add_argument("--allow-long", action="store_true", help="run even if the dry-run estimate exceeds the time limit")
@@ -76,11 +78,11 @@ def parse_args(argv=None) -> argparse.Namespace:
         p.error("no default minimum patch size yet (config.C4_MIN_PATCH_HA); pass --min-patch-ha")
     if a.dry_run and a.aoi is not None:
         p.error("--dry-run estimates a district; use it with --district")
-    if a.no_forest_filter:
+    if a.no_forest_filter or a.raw_dndvi:
         defaults = set(config.C4_DISTRICTS) | ({f"aoi_{Path(a.aoi).stem}", Path(a.aoi).stem} if a.aoi else set())
         if not a.out_name or a.out_name in defaults:
-            p.error("--no-forest-filter needs its own --out-name, not a default results folder "
-                    "(it must not overwrite the main results)")
+            p.error("--no-forest-filter / --raw-dndvi need their own --out-name, not a default results folder "
+                    "(they must not overwrite the main results)")
     if a.district == "all" and a.out_name:
         p.error("--out-name needs a single district (with 'all' both would write to one folder)")
     return a
@@ -280,12 +282,12 @@ def _series_key(args, comps, prep) -> dict:
             "years": list(args.year_range), "pairs": args.pairs, "composites": comp,
             "area_key": prep.area.key(), "grid": [prep.area.grid.width, prep.area.grid.height],
             "connectivity": config.PATCH_CONNECTIVITY, "domain_buffer_m": config.C4_DOMAIN_BUFFER_M,
-            "domain_cell_m": config.C4_DOMAIN_CELL_M,
+            "domain_cell_m": config.C4_DOMAIN_CELL_M, "dndvi_normalise": config.C4_DNDVI_NORMALISE,
             "forest_mask": {"union_before_2021": config.C4_MASK_UNION_BEFORE_2021, "filter": config.C4_FOREST_FILTER,
                             "min_patch_ha": config.C4_FOREST_MIN_PATCH_HA, "connectivity": config.C4_FOREST_CONNECTIVITY,
                             "farm_dist_m": config.C4_FOREST_FARM_DIST_M,
                             "farm_classes": list(config.C4_FOREST_FARM_CLASSES)},
-            "version": 3}
+            "version": 4}
 
 
 def _load_series(out: Path, key: dict, pairs):
@@ -307,7 +309,8 @@ def _load_series(out: Path, key: dict, pairs):
     npz = np.load(out / "series_values.npz")
     values = {p.idx: tuple(npz[f"{k}{p.idx}"] for k in "fdnb" if f"{k}{p.idx}" in npz.files) for p in pairs}
     return Series(pairs, arrs["raw"], arrs["decidable"], arrs["loss"], key["min_patch_ha"], key["threshold"], values,
-                  {int(k): v for k, v in m["plausibility"].items()}, {int(k): v for k, v in m["clear_obs"].items()})
+                  {int(k): v for k, v in m["plausibility"].items()}, {int(k): v for k, v in m["clear_obs"].items()},
+                  {int(k): v for k, v in (m.get("background") or {}).items()})
 
 
 def _save_series(out: Path, key: dict, s, grid) -> None:
@@ -323,7 +326,8 @@ def _save_series(out: Path, key: dict, s, grid) -> None:
                                                      for k, v in zip("fdnb", s.values[p.idx])})
     (out / "series_meta.json").write_text(json.dumps(
         {"key": key, "pairs": [p.__dict__ for p in s.pairs], "bits": desc,
-         "plausibility": s.plausibility, "clear_obs": s.clear_obs}, indent=1), encoding="utf-8")
+         "plausibility": s.plausibility, "clear_obs": s.clear_obs, "background": s.background}, indent=1),
+        encoding="utf-8")
 
 
 def run_area(args, path: Path, kind: str, out_name: str) -> dict:
@@ -343,10 +347,14 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
     out = config.C4_RESULTS_DIR / out_name
     old = out / "series_meta.json"
     if old.exists():
-        fm = json.loads(old.read_text(encoding="utf-8"))["key"].get("forest_mask")
+        ok = json.loads(old.read_text(encoding="utf-8"))["key"]
+        fm = ok.get("forest_mask")
         if fm is not None and bool(fm.get("filter")) != bool(config.C4_FOREST_FILTER):
             raise PipelineError(f"{out} holds a run {'with' if fm.get('filter') else 'without'} the forest-context "
                                 "filter; refusing to overwrite it with the other kind (use another --out-name)")
+        if "dndvi_normalise" in ok and bool(ok["dndvi_normalise"]) != bool(config.C4_DNDVI_NORMALISE):
+            raise PipelineError(f"{out} holds a run {'with' if ok['dndvi_normalise'] else 'without'} dNDVI "
+                                "normalisation; refusing to overwrite it with the other kind (use another --out-name)")
     out.mkdir(parents=True, exist_ok=True)
     if kind == "district" and not args.allow_long:
         dr = config.C4_RESULTS_DIR / Path(path).stem / "dry_run.json"  # the dry run writes to <district>/
@@ -500,6 +508,8 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
     params = {"dndvi_threshold": config.DNDVI_THRESHOLD, "min_patch_ha": args.min_patch_ha,
               "patch_connectivity": config.PATCH_CONNECTIVITY, "season": "/".join(args.season_t),
               "forest_mask": {"before_2021": config.baseline_mask_label(2020), "from_2021": config.baseline_mask_label(2021)},
+              "dndvi_normalise": config.C4_DNDVI_NORMALISE,
+              "dndvi_background": {p.pair_id: (series.background.get(p.idx) or {}).get("median_dndvi") for p in pairs},
               "composite": "backend per-pixel median of SCL-clear observations (openEO CDSE)",
               "scl_invalid_classes": list(config.SCL_INVALID_CLASSES), "layer_pixel_m": layers["meta"]["pixel_m"]}
     result = build_result(run_id=url_prefix, aoi_id=name, period_before=top["period_before"],
@@ -520,6 +530,8 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
                    "per_year": {y: [_job_numbers(j) for j in r.meta["jobs"]] for y, r in comps.items()}},
         "timings": {**timings, "total_s": round(time.perf_counter() - t_start, 1)},
         "composite_plausibility": series.plausibility, "clear_observations": series.clear_obs,
+        "dndvi_normalise": config.C4_DNDVI_NORMALISE,
+        "dndvi_background": {p.pair_id: series.background.get(p.idx) for p in pairs},
         "firms_checked": hotspots.checked, "firms_note": hotspots.note, "roads_checked": roads.checked,
         "roads_note": roads.note, "forest_units": [u.name for u in units], "forest_units_note": unit_note,
         "undated_pixels": int((lossyear == config.C4_LOSSYEAR_UNDATED).sum()),
@@ -537,13 +549,15 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
 
 def main(argv=None) -> int:
     args = parse_args(argv)
-    saved_filter = config.C4_FOREST_FILTER
+    saved = config.C4_FOREST_FILTER, config.C4_DNDVI_NORMALISE
     if args.no_forest_filter:
         config.C4_FOREST_FILTER = False
+    if args.raw_dndvi:
+        config.C4_DNDVI_NORMALISE = False
     try:
         return _main(args)
     finally:
-        config.C4_FOREST_FILTER = saved_filter
+        config.C4_FOREST_FILTER, config.C4_DNDVI_NORMALISE = saved
 
 
 def _main(args) -> int:

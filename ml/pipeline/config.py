@@ -164,6 +164,19 @@ C4_FOREST_FARM_DIST_M = 30.0
 C4_FOREST_FARM_CLASSES = (40, 50)  # WorldCover cropland, built-up
 
 
+# --- Challenge 4 background normalisation of dNDVI (method change, pre-declared by the owner on
+# 2026-12-05 BEFORE any run with it; motivated by the region-wide drop of stable-forest NDVI in 2021
+# and 2025 found by validation.c4_radiometry, not by any labels; no threshold changed) ---
+# Per pair: background = median of dNDVI (NDVI_after - NDVI_before) over the pair's stable forest =
+# filtered forest mask & domain & NDVI valid in both years, EXCLUDING the pixels the unchanged
+# threshold flags as loss on the raw dNDVI (one pass). Detection then uses
+# dNDVI_rel = dNDVI - background with the unchanged DNDVI_THRESHOLD (-0.20) and minimum patch (0.5 ha).
+# The median is taken from a histogram with C4_BACKGROUND_BIN wide bins (whole study area).
+# python -m pipeline.challenge --raw-dndvi (with --out-name) keeps the raw variant for comparison.
+C4_DNDVI_NORMALISE = True
+C4_BACKGROUND_BIN = 0.0005
+
+
 def baseline_mask_years(period_start_year: int) -> tuple[int, ...]:
     """WorldCover years whose tree cover forms the forest mask of a pair (stage-4 rule)."""
     if period_start_year < 2021:

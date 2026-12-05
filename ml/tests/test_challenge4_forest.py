@@ -120,7 +120,9 @@ def test_no_filter_run_cannot_use_default_folder():
 
     for argv in (["--district", "zaamin", "--no-forest-filter"],
                  ["--district", "zaamin", "--no-forest-filter", "--out-name", "zaamin"],
-                 ["--aoi", "x/uz_demo.geojson", "--no-forest-filter", "--out-name", "aoi_uz_demo"]):
+                 ["--aoi", "x/uz_demo.geojson", "--no-forest-filter", "--out-name", "aoi_uz_demo"],
+                 ["--district", "zaamin", "--raw-dndvi"],
+                 ["--district", "zaamin", "--raw-dndvi", "--out-name", "zaamin"]):
         with pytest.raises(SystemExit):
             parse_args(argv + ["--min-patch-ha", "0.5"])
     assert parse_args(["--district", "zaamin", "--no-forest-filter", "--out-name", "zaamin_nofilter",
