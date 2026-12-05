@@ -173,6 +173,9 @@ C4_FOREST_FARM_CLASSES = (40, 50)  # WorldCover cropland, built-up
 # dNDVI_rel = dNDVI - background with the unchanged DNDVI_THRESHOLD (-0.20) and minimum patch (0.5 ha).
 # The median is taken from a histogram with C4_BACKGROUND_BIN wide bins (whole study area).
 # python -m pipeline.challenge --raw-dndvi (with --out-name) keeps the raw variant for comparison.
+# The presumed-cause rules see the same dNDVI_rel: mean_dndvi of a polygon and the unchanged logging
+# rule (pipeline/cause.py, LOGGING_DNDVI_MAX = -0.30) are relative to the pair's background; the raw
+# mean is mean_dndvi + the pair's background (run.json "dndvi_background").
 C4_DNDVI_NORMALISE = True
 C4_BACKGROUND_BIN = 0.0005
 

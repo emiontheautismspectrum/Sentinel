@@ -19,6 +19,20 @@ commit secrets (`ml/.env`); never delete or overwrite without an explicit yes (m
 - Tests: `cd C:/Projects/Sentinel-c4/ml && $PY -m pytest -q -p no:cacheprovider` (all pass at 3c7bd2c).
 - Scratchpad logs: `C:/Users/user/AppData/Local/Temp/claude/s/176335451766/scratchpad/`.
 
+## Update 20:20 (supersedes "Running now" below)
+
+- Chain v3 finished without failures: Bostanlyk main run with FIRMS (3726 hotspots), Zaamin causes with
+  FIRMS (2879 hotspots), Bostanlyk Hansen + context, radiometry for both districts (no 2022 step).
+- Done: old sheets moved to `data/label_sheets/_superseded/`; new sheet
+  `data/label_sheets/c4_bostanlyk_2023_2024/` (60 points, 30/30, not labelled).
+- Adversarial review done; fixes committed d1889a9 (FIRMS fetch), 055c6ed (run.json records the commit and
+  a dirty flag; series key has the background bin; cause rules declared to use dNDVI_rel), a44d4fb
+  (packaging checks the recorded commit; +-1 year text corrected).
+- Running: `bash <scratchpad>/post_chain4.sh` -> `post_chain4.log`: for zaamin then bostanlyk: main run,
+  `_nofilter` run (series recomputed: new key), Hansen nf + main `--common-with`, context, archa. From cache,
+  0 credits. Raw, control and demo runs are NOT rerun (code changes do not touch detection).
+- Then: steps 7-12 below (examples, docs, packaging dry-run + size report, commit, vault, final report).
+
 ## Running now (19:00)
 
 | What | Shell / command | Log |

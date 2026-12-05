@@ -3,7 +3,7 @@
 Both are optional. Any failure (no FIRMS_MAP_KEY, network, HTTP error, bad answer)
 is logged in one line and the run continues with firms_checked = false or
 roads_checked = false; nothing here may stop the pipeline. Answers are cached in
-data/cache/c4/ (FIRMS per source and 10-day chunk, OSM per query), so reruns do not
+data/cache/c4/ (FIRMS per source and chunk of up to FIRMS_MAX_DAYS days, OSM per query), so reruns do not
 download again. The FIRMS key is never logged: requests errors carry the URL, so
 only the exception class is reported.
 """
@@ -56,26 +56,39 @@ def _firms_status(key: str) -> tuple[int, int]:
     r = requests.get(config.FIRMS_STATUS_URL.format(key=key), timeout=60, headers={"User-Agent": USER_AGENT})
     r.raise_for_status()
     d = r.json()
-    return int(d.get("current_transactions") or 0), int(d.get("transaction_limit") or 0)
+    try:
+        cur, lim = int(d.get("current_transactions") or 0), int(d.get("transaction_limit") or 0)
+    except (AttributeError, TypeError, ValueError):
+        raise RuntimeError("FIRMS key status: unexpected answer") from None
+    if lim <= 0:  # an error object (e.g. a revoked key) instead of the status
+        raise RuntimeError("FIRMS key status has no transaction limit (Invalid MAP_KEY?)")
+    return cur, lim
 
 
-def _fetch_within_budget(key: str, todo: list, fetch) -> None:
-    """Run fetch(chunk) for every chunk, in batches that fit the key's free transactions.
+def _room(cur: int, lim: int) -> int:
+    return int((lim - cur - config.FIRMS_MARGIN) // config.FIRMS_COST_PER_REQUEST)
+
+
+def _fetch_within_budget(key: str, todo: list, fetch, is_done) -> None:
+    """Run fetch(chunk) for every chunk with not is_done(chunk), in batches that fit the key's free transactions.
 
     Before each batch the key status is read; while fewer than FIRMS_COST_PER_REQUEST x 1
     transactions (plus FIRMS_MARGIN) are free, wait FIRMS_LIMIT_WAIT_S without sending data
-    requests. A batch stops at its first error (unstarted requests are cancelled). A refusal
-    for the limit puts the batch's unfinished chunks back; a refusal while the status shows
-    free transactions, three times in a row, means the key itself is invalid.
+    requests. A batch stops at its first error (unstarted requests are cancelled; the pool waits
+    for the running ones). After a refusal for the limit the chunks not yet done go back. A
+    refusal while the status read just after it still shows free transactions, three times in a
+    row, means the key itself is invalid; a full status resets that count (the key is counted).
     """
     from concurrent.futures import ThreadPoolExecutor
 
     deadline = time.monotonic() + config.FIRMS_LIMIT_MAX_WAIT_S
     refused_with_room, said = 0, False
+    todo = [c for c in todo if not is_done(c)]
     while todo:
         cur, lim = _firms_status(key)
-        room = int((lim - cur - config.FIRMS_MARGIN) // config.FIRMS_COST_PER_REQUEST)
+        room = _room(cur, lim)
         if room <= 0:
+            refused_with_room = 0
             if time.monotonic() > deadline:
                 raise RuntimeError(f"FIRMS transaction limit: still {cur} of {lim} used after waiting")
             if not said:
@@ -85,29 +98,27 @@ def _fetch_within_budget(key: str, todo: list, fetch) -> None:
             time.sleep(config.FIRMS_LIMIT_WAIT_S)
             continue
         said = False
-        batch, rest = todo[:room], todo[room:]
-        done = set()
         limited = False
         with ThreadPoolExecutor(max_workers=config.FIRMS_WORKERS) as ex:
-            futs = {ex.submit(fetch, c): c for c in batch}
+            futs = [ex.submit(fetch, c) for c in todo[:room]]
             try:
                 for f in futs:
                     f.result()
-                    done.add(futs[f])
             except _FirmsLimit:
                 limited = True
             finally:
                 for f in futs:
                     f.cancel()
-            for f in futs:  # requests that were already running when the first error came
-                if f.done() and not f.cancelled() and f.exception() is None:
-                    done.add(futs[f])
-        todo = [c for c in batch if c not in done] + rest
+        # the pool has waited for the requests that were running: a chunk is done when its answer is cached
+        todo = [c for c in todo if not is_done(c)]
         if limited:
-            refused_with_room += 1
-            if refused_with_room >= 3:
-                raise RuntimeError("FIRMS refused requests three times although the key status shows free "
-                                   "transactions: Invalid MAP_KEY")
+            if _room(*_firms_status(key)) > 0:
+                refused_with_room += 1
+                if refused_with_room >= 3:
+                    raise RuntimeError("FIRMS refused requests three times although the key status shows free "
+                                       "transactions: Invalid MAP_KEY")
+            else:
+                refused_with_room = 0
             log.info("FIRMS refused a request (limit); %d requests left", len(todo))
             time.sleep(config.FIRMS_LIMIT_WAIT_S)
         else:
@@ -158,7 +169,7 @@ def firms_hotspots(bbox_wgs84, start: date, end: date, epsg: int, enabled: bool 
         cache_of(chunk).write_text(text, encoding="utf-8")
 
     try:
-        _fetch_within_budget(key, [c for c in chunks if not cache_of(c).exists()], fetch)
+        _fetch_within_budget(key, chunks, fetch, lambda c: cache_of(c).exists())
         texts = [cache_of(c).read_text(encoding="utf-8") for c in chunks]
         for text in texts:
             for row in csv.DictReader(io.StringIO(text)):
@@ -167,8 +178,8 @@ def firms_hotspots(bbox_wgs84, start: date, end: date, epsg: int, enabled: bool 
                     x, y = to_utm.transform(float(row["longitude"]), float(row["latitude"]))
                     pts.append(Point(x, y))
                     dates.append(d)
-    except (requests.RequestException, RuntimeError, KeyError, ValueError) as exc:
-        msg = str(exc) if isinstance(exc, RuntimeError) else exc.__class__.__name__
+    except Exception as exc:  # noqa: BLE001 - nothing here may stop the pipeline; RuntimeError texts are key-free
+        msg = str(exc) if type(exc) is RuntimeError else exc.__class__.__name__
         log.warning("FIRMS request failed (%s): fire hotspots are not checked (firms_checked = false).", msg)
         return Hotspots(False, [], [], f"FIRMS request failed ({msg})")
     log.info("FIRMS: %d hotspots %s..%s (%d requests of <= %d days, %s)", len(pts), start, end, len(chunks),
