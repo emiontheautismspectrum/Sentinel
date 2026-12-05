@@ -237,12 +237,79 @@ def _radiometry_section(load) -> str:
         lines.append("Conclusion: " + (
             f"B02 over stable forest stays below {OFFSET_STEP:g} in every year and area, so the BOA offset is removed "
             "in every year (an un-removed offset would put every year at about 0.14). Year-to-year changes reach "
-            f"{max(notes):.4f} in B02; they are not corrected because their cause (haze or dust, drought, sun and "
-            "view geometry, processing baseline) was not identified. They shift the dNDVI of whole annual pairs and "
-            "therefore the loss mapped per year (see the limitations)."
+            f"{max(notes):.4f} in B02; reflectances are not rescaled because the cause (haze or dust, drought, sun and "
+            "view geometry, processing baseline) was not identified. They shift the dNDVI of whole annual pairs; "
+            "the background normalisation (next section) subtracts that shift per pair."
             if all(level_ok) else
             f"B02 over stable forest reaches {OFFSET_STEP:g} or more in some year: an un-removed BOA offset is "
             "possible and must be checked before the annual series is used."))
+    return "\n".join(lines)
+
+
+def _year_rows(summ: list[dict]) -> dict[str, tuple[float, int]]:
+    return {r["year"]: (float(r["area_ha"]), int(r["polygons"])) for r in summ
+            if r["group"] == "district" and r["presumed_cause"] == "all"}
+
+
+def _prf(m: dict) -> str:
+    return "/".join(_f(m.get(k), 2) for k in ("precision", "recall", "f1"))
+
+
+def _norm_section(load) -> str:
+    lines = ["### Background normalisation of dNDVI (stage 4, pre-declared)", "",
+             "Rule (`config.C4_DNDVI_NORMALISE`, committed before any run with it; motivated by the region-wide drop "
+             "of stable-forest NDVI in 2021 and 2025, not by labels): per pair, the median dNDVI of stable forest "
+             "(filtered forest mask, domain, NDVI valid in both years, minus the pixels the threshold flags on the "
+             f"raw dNDVI) is subtracted; the threshold ({config.DNDVI_THRESHOLD:g}) and minimum patch "
+             f"({config.C4_MIN_PATCH_HA:g} ha) are unchanged. Raw = the same run with `--raw-dndvi`. Hansen with "
+             "+-1 year: the reference window of each pair (Hansen years Y-1..Y for July-August Y-1 vs Y) widened by "
+             "one calendar year on each side, because our year runs from summer to summer.", ""]
+    for name, raw_name, kind in [(d, f"{d}_rawdndvi", "district") for d in config.C4_DISTRICTS] + \
+            [(f"stage4_{config.C4_CONTROL_AOI}", f"stage4_{config.C4_CONTROL_AOI}_rawdndvi", "control")]:
+        rn, rr = load(R / name / "run.json"), load(R / raw_name / "run.json")
+        if not (rn and rr and rn.get("dndvi_normalise") and rr.get("dndvi_normalise") is False):
+            lines += [f"`{name}`: raw / normalised runs not both available.", ""]
+            continue
+        yn, yr = _year_rows(_summary(name)), _year_rows(_summary(raw_name))
+        bgr = rn.get("dndvi_background") or {}
+        rows = []
+        for y in [k for k in yr if k not in ("all",)] + [k for k in yn if k not in yr and k != "all"] + ["all"]:
+            a, b = yr.get(y, (0.0, 0)), yn.get(y, (0.0, 0))
+            pair = next((k for k in bgr if k.endswith(f"_{y}") and k.startswith(str(int(y) - 1))), None) \
+                if y.isdigit() else None
+            m = (bgr.get(pair) or {}).get("median_dndvi") if pair else None
+            rows.append([y, _f(m, 4) if m is not None else "", f"{a[0]:.2f} ({a[1]})", f"{b[0]:.2f} ({b[1]})"])
+        tot_r, tot_n = yr.get("all", (0.0, 0))[0], yn.get("all", (0.0, 0))[0]
+        share = lambda ys, tot: (sum(ys.get(str(y), (0.0, 0))[0] for y in (2021, 2025)) / tot  # noqa: E731
+                                 if tot else None)
+        sr, sn = share(yr, tot_r), share(yn, tot_n)
+        title = f"`{name}`" + (" (control AOI: no Hansen loss 2001-2025, so everything mapped is a false positive)"
+                               if kind == "control" else "")
+        lines += [title + ":", "",
+                  _table(["Year", "Background dNDVI subtracted", "Raw: ha (polygons)", "Normalised: ha (polygons)"],
+                         rows), "",
+                  f"Share of all mapped loss in 2021 + 2025: raw {_f(sr, 2) if sr is not None else 'n/a'}, "
+                  f"normalised {_f(sn, 2) if sn is not None else 'n/a'}."
+                  + (f" False-positive area: raw {tot_r:.2f} ha, normalised {tot_n:.2f} ha." if kind == "control"
+                     else ""), ""]
+        an, ar = load(R / name / "accuracy_hansen.json"), load(R / raw_name / "accuracy_hansen.json")
+        if an and ar and all("year_tolerance_1" in p for p in an["pairs"] + ar["pairs"]):
+            pr = {p["pair"]: p for p in ar["pairs"]}
+            hrows = []
+            for p in an["pairs"]:
+                q = pr.get(p["pair"])
+                if not q:
+                    continue
+                e, ey = p, p["year_tolerance_1"]
+                qe, qy = q, q["year_tolerance_1"]
+                hrows.append([p["pair"], f"{p['hansen_loss_ha']} / {ey['hansen_loss_ha']}",
+                              f"{_prf(qe['strict'])} -> {_prf(e['strict'])}",
+                              f"{_prf(qe['tolerant'])} -> {_prf(e['tolerant'])}",
+                              f"{_prf(qy['strict'])} -> {_prf(ey['strict'])}",
+                              f"{_prf(qy['tolerant'])} -> {_prf(ey['tolerant'])}"])
+            lines += ["Hansen per pair, P/R/F1 raw -> normalised (each on its own filtered forest mask):", "",
+                      _table(["Pair", "Hansen loss, ha (exact / +-1 year)", "Exact strict", "Exact 30 m",
+                              "+-1 year strict", "+-1 year 30 m"], hrows), ""]
     return "\n".join(lines)
 
 
@@ -500,10 +567,11 @@ LIMITS = """### Limitations (Challenge 4)
   clearing when FIRMS is not available.
 - **Year-to-year shifts of the whole composite.** Median B02 and NDVI of stable forest change from year to year
   (radiometric tables; NDVI column of the year tables), and the BOA offset is not the cause (see the conclusion
-  there); haze or dust, drought, sun and view geometry and the number of clear observations were not separated, and
-  nothing is rescaled. An "after" year with lower forest NDVI lowers the dNDVI of every pixel of that pair, so the
-  loss mapped per year partly follows these shifts: years with the largest NDVI drop are the years with the most
-  mapped loss and with no matching Hansen loss. The annual dating is therefore weakest exactly in those years.
+  there); haze or dust, drought, sun and view geometry and the number of clear observations were not separated.
+  Reflectances are not rescaled; instead the per-pair background normalisation subtracts the median dNDVI of stable
+  forest (section above; compare raw and normalised). It removes one number per pair for the whole area: shifts that
+  differ between elevations, slopes or forest types stay, and a real decline of the whole forest (for example a
+  drought die-off everywhere) is removed as well. dNBR and dNDBI (cause rules) are not normalised.
 - **Archa (open juniper) under-detection.** Loss is only searched inside WorldCover tree cover; global masks miss
   much open juniper woodland (see the check above), so loss there is missed.
 - **Terrain shadows** on steep north-facing slopes are not corrected (no DEM illumination mask); different sun
@@ -524,7 +592,7 @@ def render_section(load, zaamin_ref: Path | None = None) -> str:
     parts = ["Generated from `data/results/challenge4/` by `python -m validation.challenge4 report`. Brief: Zaamin "
              "and Bostanlyk districts, forest loss 2018-2025, July-August composites, loss year and presumed cause; "
              "accuracy against Hansen GFC and manual points with precision, recall and F1 (no plain accuracy).",
-             _patch_section(load), _mask_section(load), _radiometry_section(load)]
+             _patch_section(load), _mask_section(load), _radiometry_section(load), _norm_section(load)]
     for d in config.C4_DISTRICTS:
         parts.append(_district_section(load, d))
     parts.append(_manual_section(load, zaamin_ref))
