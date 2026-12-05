@@ -819,3 +819,24 @@ Dynamic World (most frequent label of July-August 2018 = trees) maps substantial
 - **Dating detail.** A patch that grew over two years is split into two polygons (one per year); patches found
   only in 2018->2025 are undated and may be slow change or loss outside the decidable pixels of the annual pairs.
 <!-- CHALLENGE4:END -->
+
+## Live analysis vs district results
+
+Two paths produce loss polygons with a presumed cause. They share the cause rules (`ml/pipeline/cause.py`), but not
+the inputs those rules see, so their causes are not comparable.
+
+| | District results (Challenge 4, `python -m pipeline.challenge`) | Live analysis (API job: `ml/worker.py` -> `pipeline.run` -> `ml/causes.py`) |
+|---|---|---|
+| Periods | July-August median composites of every year 2018-2025 | the before / after periods the user chooses |
+| Forest mask | WorldCover 2020 + 2021 tree cover (union before 2021) with the forest-context filter (patch >= 5 ha, > 30 m from cropland / built-up) | WorldCover 2021 tree cover only, no context filter |
+| dNDVI (detection and the logging rule) | background-normalised per pair (dNDVI_rel) | raw dNDVI |
+| Construction rule (dNDBI >= 0.10 and a road within 200 m, no FIRMS hotspot -> logging, "clearing/construction") | applied | never fires: dNDBI is not passed, so `construction_signal` is unknown |
+| Polygon means of dNDVI and dNBR | pixels of the loss region | every pixel the polygon touches (`all_touched`) |
+| FIRMS hotspots, OSM roads | checked (FIRMS needs `FIRMS_MAP_KEY`) | checked the same way when available |
+| Stored cause fields | GeoJSON: `presumed_cause`, `cause_confidence`, `cause_evidence`, `construction_signal`, `firms_count`, mean indices | database: `cause`, `cause_confidence`, `cause_evidence` |
+
+The causes of the live analysis are therefore indicative only. For example, a clearing next to a road with a
+burn-like dNBR is "fire" there (confidence low without a FIRMS hotspot) but "logging, clearing/construction" in the
+district results, and a region-wide NDVI drop makes the logging threshold (-0.30) easier to reach on raw dNDVI.
+The Challenge 4 accuracy figures (Hansen per pair, Bostanlyk manual points) describe the district results; the stage
+1 and 2 figures describe the loss detection of `pipeline.run`; no figure in this document checks the causes.
