@@ -45,3 +45,17 @@ def test_context_ring_shares():
     assert s["pixels"] > 0
     assert s["cropland"] == pytest.approx(0.5, abs=0.05) and s["tree"] == pytest.approx(0.5, abs=0.05)
     assert s["farmland"] == s["cropland"]
+
+
+def test_is_429_uses_status_code_first():
+    from pipeline.c4.composites import _is_429
+
+    class E(Exception):
+        def __init__(self, msg, code=None):
+            super().__init__(msg)
+            self.http_status_code = code
+
+    assert _is_429(E("whatever", 429))
+    assert not _is_429(E("[404] JobNotFound: job j-26120504291 not found", 404))
+    assert _is_429(E("[429] Too Many Requests"))
+    assert not _is_429(E("j-2612050429 failed"))

@@ -26,7 +26,8 @@ from pipeline import config  # noqa: E402
 API = "https://www.geoboundaries.org/api/current/gbOpen/UZB/ADM2/"
 # name -> (geoBoundaries shapeName, a point (lon, lat) that must lie inside, what it is)
 DISTRICTS = {
-    "zaamin": ("Za" + chr(0x430) + "min", (68.51, 39.63),  # Cyrillic U+0430 as published "uz_test_zaamin AOI (Zaamin National Park area)"),
+    # the published name has a Cyrillic U+0430 in place of the second Latin "a"
+    "zaamin": ("Za" + chr(0x430) + "min", (68.51, 39.63), "uz_test_zaamin AOI (Zaamin National Park area)"),
     "bostanlyk": ("Bostanlik", (70.05, 41.62), "Charvak reservoir shore"),
 }
 

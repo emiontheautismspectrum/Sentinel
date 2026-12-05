@@ -238,16 +238,16 @@ def fetch_year(con, area: StudyArea, features_fc: dict, year: int, season: tuple
         for f in todo:
             tid = f["properties"]["tile_id"]
             name = next((n for n in got if tid in n), None)
-            meta = None
-            if name is not None:
-                dst = folder / f"{tid}.tif"
-                os.replace(got[name], dst)
-                meta = _bounds_of(dst)
-            man["tiles"][tid] = {"geom": _geom_hash(f), "meta": meta}
+            if name is None:  # not recorded, so the next run asks for this tile again
+                log.warning("%s %s: the backend returned no GeoTIFF for tile %s", area.name, period.label, tid)
+                continue
+            dst = folder / f"{tid}.tif"
+            os.replace(got[name], dst)
+            man["tiles"][tid] = {"geom": _geom_hash(f), "meta": _bounds_of(dst)}
         man["jobs"].append(record)
         _write_manifest(folder, man)
     shutil.rmtree(tmp, ignore_errors=True)
-    if not any(man["tiles"][f["properties"]["tile_id"]]["meta"] for f in todo):
+    if not any((man["tiles"].get(f["properties"]["tile_id"]) or {}).get("meta") for f in todo):
         raise PipelineError(f"{area.name} {period.label}: the backend returned no GeoTIFF for any tile.")
     return record
 
@@ -259,10 +259,15 @@ MAX_PARALLEL_JOBS = 2
 RETRY_429_S = 30.0
 RETRY_429_MAX_S = 3 * 3600.0
 POLL_S = 30.0
+JOB_MAX_WAIT_S = 3 * 3600.0  # a job still queued or running after this is given up (the run fails, cache kept)
 
 
 def _is_429(exc: Exception) -> bool:
-    return getattr(exc, "http_status_code", None) == 429 or "429" in str(exc)[:40]
+    code = getattr(exc, "http_status_code", None)
+    if code is not None:
+        return code == 429
+    msg = str(exc)
+    return msg.startswith("[429]") or "Too Many Requests" in msg
 
 
 def _retry_429(call):
@@ -288,7 +293,11 @@ def _wait(job) -> None:
     from openeo.rest import JobFailedException, OpenEoRestError
 
     failures = 0
+    t0 = time.monotonic()
     while True:
+        if time.monotonic() - t0 > JOB_MAX_WAIT_S:
+            raise PipelineError(f"openEO job {job.job_id} not finished after {JOB_MAX_WAIT_S / 3600:g} h; "
+                                "rerun later (finished tiles are cached)")
         try:
             status = job.status()
             failures = 0

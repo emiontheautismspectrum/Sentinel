@@ -237,7 +237,9 @@ def write_rasters(out: Path, prep: Prepared, lossyear: np.ndarray, name: str) ->
                        tags={"crs": tags["crs"], "resolution_m": tags["resolution_m"],
                              "values": "2019..2025 year of first detection (after year of the first annual July-August "
                                        "pair with loss); 1 undated (only in the long pair); 0 no loss; 255 no data "
-                                       "(outside the area, or forest without a clear observation in any pair)"})
+                                       "(outside the area, or tree cover of either WorldCover map that no pair "
+                                       "assessed: no clear observation in both years, or tree only in WorldCover "
+                                       "2021 when no pair starting in 2021 or later ran)"})
     return {"tree_cover": p1, "loss_year": p2}
 
 

@@ -4,8 +4,9 @@
   it is detected (after the minimum patch filter of that pair).
 - A pixel detected in the long pair (2018->2025) but in no annual pair gets
   config.C4_LOSSYEAR_UNDATED (year = null, dating = "undated" in the GeoJSON).
-- 0 = no loss; config.C4_LOSSYEAR_NODATA (255) = outside the study area, or forest
-  that had no clear observation in both periods of any pair.
+- 0 = no loss; config.C4_LOSSYEAR_NODATA (255) = outside the study area, or tree
+  cover (WorldCover 2020 or 2021) that no pair assessed: no clear observation in both
+  periods, or tree only in WorldCover 2021 when no pair starting in 2021 or later ran.
 Month is not dated: one July-August composite per year cannot tell when inside the
 year the loss happened.
 """

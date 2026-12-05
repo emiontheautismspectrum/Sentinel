@@ -261,7 +261,7 @@ a presumption, not a verified cause: no field data.
 | `summary_<d>.csv` | area (ha) and polygon count by year x presumed cause, totals, the 2018-2025 pair, per OSM protected area when OSM has one |
 | `layers/*.png` | EPSG:3857 overlays: `rgb_<year>`, `loss_<pair>`, `loss_year`; downsampled so the longer side is at most 4096 px (RGB block mean, loss block max) |
 | `result.json` | schema 1.1: top level = the 2018->2025 pair, `periods` = every pair with stats, layers and polygon URL |
-| `run.json`, `dry_run.json` | runtime, openEO jobs and credits, plausibility, FIRMS/OSM status; dry-run estimate |
+| `run.json`, `dry_run.json` | runtime, openEO jobs and credits (all jobs behind the composites used, and those started by this run), plausibility, FIRMS/OSM status; dry-run estimate (a district run needs one for the same years and season) |
 | `pairs_{raw,loss,decidable}.tif`, `series_*` | per-pair bit masks (intermediate, reused by reruns and the accuracy report) |
 
 ## What each step does

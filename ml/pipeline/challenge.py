@@ -72,6 +72,8 @@ def parse_args(argv=None) -> argparse.Namespace:
         p.error("no default minimum patch size yet (config.C4_MIN_PATCH_HA); pass --min-patch-ha")
     if a.dry_run and a.aoi is not None:
         p.error("--dry-run estimates a district; use it with --district")
+    if a.district == "all" and a.out_name:
+        p.error("--out-name needs a single district (with 'all' both would write to one folder)")
     return a
 
 
@@ -176,7 +178,7 @@ def dry_run(args, district: str) -> dict:
     oe2, local2 = total(2)
     est = {
         "district": district, "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "years": n_years, "season": list(args.season_t),
+        "years": n_years, "year_range": list(args.year_range), "season": list(args.season_t),
         "domain_km2": round(prep_d.domain_km2, 1), "domain_cells": cells_total, "tiles": len(prep_d.tiles),
         "sample_uz_test_zaamin": a, "calibration_tile": {"tile_id": tile_b.tile_id, "cells": cells_of[tile_b.tile_id], **b},
         "input_mp_per_year": round(mp_year, 1),
@@ -253,10 +255,23 @@ def dry_run(args, district: str) -> dict:
 
 
 # --------------------------------------------------------------------------- full run
-def _series_key(args, comps) -> dict:
-    jobs = {y: sorted(f["file"] for f in r.meta["files"]) for y, r in comps.items()}
+def _series_key(args, comps, prep) -> dict:
+    """Everything the cached pair masks depend on: parameters, area/grid and the exact composites
+    (cache folder, which encodes area, collection, SCL classes, cloud limit, backend and cube version,
+    plus the ids of the jobs that produced the files)."""
+    comp = {}
+    for y, r in comps.items():
+        try:
+            folder = r.folder.relative_to(config.C4_CACHE_DIR).as_posix()
+        except ValueError:
+            folder = r.folder.as_posix()
+        comp[str(y)] = {"folder": folder, "files": sorted(f["file"] for f in r.meta["files"]),
+                        "jobs": sorted(str((j.get("job") or {}).get("id")) for j in r.meta["jobs"])}
     return {"min_patch_ha": args.min_patch_ha, "threshold": config.DNDVI_THRESHOLD, "season": list(args.season_t),
-            "years": list(args.year_range), "pairs": args.pairs, "files": {str(k): v for k, v in jobs.items()}, "version": 1}
+            "years": list(args.year_range), "pairs": args.pairs, "composites": comp,
+            "area_key": prep.area.key(), "grid": [prep.area.grid.width, prep.area.grid.height],
+            "connectivity": config.PATCH_CONNECTIVITY, "domain_buffer_m": config.C4_DOMAIN_BUFFER_M,
+            "domain_cell_m": config.C4_DOMAIN_CELL_M, "version": 2}
 
 
 def _load_series(out: Path, key: dict, pairs):
@@ -287,6 +302,7 @@ def _save_series(out: Path, key: dict, s, grid) -> None:
     from .raster_io import write_geotiff
 
     desc = "bit i = pair " + ", ".join(f"{p.idx}: {p.pair_id}" for p in s.pairs)
+    (out / "series_meta.json").unlink(missing_ok=True)  # an interrupted save must not leave a matching key
     for name, arr in (("raw", s.raw), ("decidable", s.decidable), ("loss", s.loss)):
         write_geotiff(out / f"pairs_{name}.tif", [arr], grid, names=[f"pairs_{name}"], tags={"bits": desc})
     np.savez_compressed(out / "series_values.npz", **{f"{k}{p.idx}": v for p in s.pairs
@@ -313,10 +329,14 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
     out = config.C4_RESULTS_DIR / out_name
     out.mkdir(parents=True, exist_ok=True)
     if kind == "district" and not args.allow_long:
-        dr = out / "dry_run.json"
+        dr = config.C4_RESULTS_DIR / Path(path).stem / "dry_run.json"  # the dry run writes to <district>/
         if not dr.exists():
-            raise PipelineError(f"No dry-run estimate for {out_name}; run with --dry-run first (or --allow-long).")
+            raise PipelineError(f"No dry-run estimate for {Path(path).stem}; run with --dry-run first (or --allow-long).")
         est = json.loads(dr.read_text(encoding="utf-8"))
+        if est.get("year_range") != list(args.year_range) or est.get("season") != list(args.season_t):
+            raise PipelineError(f"The dry-run estimate in {dr} is for years {est.get('year_range')} and season "
+                                f"{est.get('season')}, not {list(args.year_range)} / {list(args.season_t)}; "
+                                "run --dry-run again with the same --years and --season (or pass --allow-long).")
         key = "estimate" if args.pairs == "all" else "estimate_period_only"
         if est.get("over_limit" if args.pairs == "all" else "over_limit_period_only", True):
             raise PipelineError(f"Dry-run estimate for {out_name} ({args.pairs} pairs) is "
@@ -329,10 +349,14 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
     years = list(range(y0, y1 + 1)) if args.pairs == "all" else [y0, y1]
     pairs = make_pairs(y0, y1, annual=args.pairs == "all")
     t = time.perf_counter()
+    from .c4.composites import _manifest, year_dir
+
+    jobs_before = {str((j.get("job") or {}).get("id")) for y in years
+                   for j in _manifest(year_dir(prep.area, y, args.season_t))["jobs"]}
     comps = fetch_years(prep.area, prep.features, years, args.season_t, non_interactive=not args.interactive)
     timings["composites_s"] = round(time.perf_counter() - t, 1)
     t = time.perf_counter()
-    key = _series_key(args, comps)
+    key = _series_key(args, comps, prep)
     series = _load_series(out, key, pairs)
     if series is None:
         series = run_series(prep, comps, pairs, args.min_patch_ha)
@@ -347,7 +371,9 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
     name = prep.area.name if kind == "aoi" else out_name
 
     t = time.perf_counter()
-    bbox_wgs = prep.area.geometry_wgs84.bounds
+    w, s, e, n = prep.area.geometry_wgs84.bounds
+    pad = 0.02  # degrees, about 1.7-2.2 km: hotspots within 1 km and roads within 200 m of edge polygons
+    bbox_wgs = (w - pad, s - pad, e + pad, n + pad)
     first, last = season_period(y0, args.season_t), season_period(y1, args.season_t)
     hotspots = ancillary.firms_hotspots(bbox_wgs, first.start, last.end, prep.area.epsg, enabled=not args.no_firms)
     roads = ancillary.osm_roads(bbox_wgs, prep.area.epsg, enabled=not args.no_osm)
@@ -357,7 +383,8 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
 
     t = time.perf_counter()
     ctx = Context(prep, series, args.season_t, hotspots, roads)
-    long_pair = next((p for p in pairs if p.kind == "period"), None)
+    # the long pair; a run over two consecutive years has only one (annual) pair, which then plays its part
+    long_pair = next((p for p in pairs if p.kind == "period"), None) or (pairs[0] if len(pairs) == 1 else None)
     dated = dated_layer(ctx, lossyear)
     for f in dated["features"]:
         f["properties"]["district"] = name
@@ -407,12 +434,14 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
                        "loss_mask": layers["urls"][f"loss_{p.pair_id}"], "bounds": bounds},
             "polygons_url": purl,
         })
-    top = next(pp for pp in periods if pp["kind"] == "period") if long_pair else periods[-1]
+    top = next(pp for pp in periods if pp["id"] == long_pair.pair_id) if long_pair else periods[-1]
     polys = {"type": "FeatureCollection", "features": [
         {**f, "properties": {"area_ha": f["properties"]["area_ha"], "cause": f["properties"]["presumed_cause"],
                              "became": None, "confidence": None, **f["properties"]}}
         for f in long_fc["features"]]}
     credits = sum((j.get("job") or {}).get("costs") or 0 for r in comps.values() for j in r.meta["jobs"])
+    new_jobs = [j for r in comps.values() for j in r.meta["jobs"] if str((j.get("job") or {}).get("id")) not in jobs_before]
+    credits_now = sum((j.get("job") or {}).get("costs") or 0 for j in new_jobs)
     warnings = []
     if not hotspots.checked:
         warnings.append(f"Fire hotspots not checked ({hotspots.note}): presumed causes rely on dNBR only.")
@@ -459,6 +488,8 @@ def run_area(args, path: Path, kind: str, out_name: str) -> dict:
         "area": name, "kind": kind, "years": [y0, y1], "pairs": args.pairs, "season": list(args.season_t), "min_patch_ha": args.min_patch_ha,
         "domain_km2": round(prep.domain_km2, 1), "tiles": len(prep.tiles),
         "openeo": {"jobs": sum(len(r.meta["jobs"]) for r in comps.values()), "credits": credits,
+                   "jobs_this_run": len(new_jobs), "credits_this_run": credits_now,
+                   "note": "jobs/credits = every job behind the composites used, also from earlier runs",
                    "per_year": {y: [_job_numbers(j) for j in r.meta["jobs"]] for y, r in comps.items()}},
         "timings": {**timings, "total_s": round(time.perf_counter() - t_start, 1)},
         "composite_plausibility": series.plausibility, "clear_observations": series.clear_obs,
@@ -481,8 +512,10 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S")
-    for noisy in ("openeo", "rasterio", "urllib3", "fiona", "pyogrio"):
+    for noisy in ("openeo", "rasterio", "fiona", "pyogrio"):
         logging.getLogger(noisy).setLevel(logging.DEBUG if args.verbose else logging.WARNING)
+    # never DEBUG: urllib3 logs every request path, and the FIRMS API carries its key in the path
+    logging.getLogger("urllib3").setLevel(logging.WARNING)
     from .c4.prepare import area_path
 
     try:
