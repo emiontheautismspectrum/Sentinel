@@ -182,6 +182,15 @@ def _district_section(load, d: str) -> str:
             f"{r['presumed_cause']} {float(r['area_ha']):.2f} ha ({r['polygons']})" for r in pair_rows) + "."]
     units = sorted({r["unit"] for r in summ if r["group"] == "forest_unit"})
     lines += ["", "Forest units: " + ("; ".join(units) if units else "none")]
+    cx = load(R / d / "context_check.json")
+    if cx:
+        lines += ["", f"Land-cover context (`validation.c4_context`, descriptive): {cx['farmland_context_polygons']} of "
+                      f"{cx['polygons']} polygons ({cx['farmland_context_ha']} of {cx['area_ha']} ha) have cropland or "
+                      f"built-up on half or more of a {cx['ring_m']:g} m ring around them (WorldCover 2020); by "
+                      "presumed cause: " + (", ".join(f"{k} {v['polygons']} ({v['area_ha']} ha)" for k, v in
+                                                     cx["farmland_context_by_cause"].items()) or "none")
+                  + ". These are probably orchards, shelterbelts or trees in villages, not natural forest; the "
+                    "product keeps them because WorldCover maps them as tree cover."]
     acc = load(R / d / "accuracy_hansen.json")
     if acc:
         rows = []
@@ -255,6 +264,8 @@ LIMITS = """### Limitations (Challenge 4)
   roads and fire hotspots, written before the results and never checked on the ground or tuned.
 - **Fire hotspots not checked** in these runs (no `FIRMS_MAP_KEY`): fire relies on dNBR alone, so small or
   low-severity fires are likely labelled degradation or logging.
+- **Tree cover outside forest.** WorldCover "tree cover" includes orchards, shelterbelts and trees in villages in
+  the irrigated plains; loss there is mapped like forest loss (see the land-cover context per district).
 - **Archa (open juniper) under-detection.** Loss is only searched inside WorldCover tree cover; global masks miss
   much open juniper woodland (see the check above), so loss there is missed.
 - **Terrain shadows** on steep north-facing slopes are not corrected (no DEM illumination mask); different sun
