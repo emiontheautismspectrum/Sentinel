@@ -208,6 +208,82 @@ paths:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/Error" }
 
+  /territory:
+    get:
+      summary: "The monitored area: map frame and imagery source"
+      description: >
+        With `aoi_id` that area, otherwise the most recently created one. `source` states which satellite
+        data the platform uses, its coverage and limitations (show it next to the map).
+      operationId: getTerritory
+      parameters: [{ name: aoi_id, in: query, required: false, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Territory" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /dates:
+    get:
+      summary: Observation dates with images, allowed comparison pairs and a recommended pair
+      description: >
+        One entry per usable Sentinel-2 date (at least 30% clear area) with an RGB preview and an 8-bit NDVI map
+        (value = round((NDVI+1)/2*254), 255 = no data, so NDVI = value/254*2-1; use it for the 3D relief).
+        Both images are EPSG:3857 overlays placed by `bounds` = [[south, west], [north, east]].
+        A pair is allowed when both dates have cloud <= `rules.max_cloud_pct` and are >= `rules.min_gap_days` apart.
+        The recommended pair is the one closest to one year apart (same season) with the least cloud.
+        Dates appear after the area has had a finished analysis.
+      operationId: getDates
+      parameters: [{ name: aoi_id, in: query, required: false, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Dates" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /aois/{id}/ndvi-analysis:
+    get:
+      summary: NDVI change of the area between two observation dates
+      description: >
+        `from` and `to` must be dates from `GET /dates` that form an allowed pair, otherwise 422 `PAIR_UNAVAILABLE`
+        with `error.available_pairs` (the closest allowed pairs). The first request starts a short worker task
+        (about 2-10 s) and answers 202 with `task_id`; repeat the request (or poll `GET /ndvi-tasks/{id}`) until 200.
+        Finished results are cached.
+      operationId: getNdviAnalysis
+      parameters:
+        - { $ref: "#/components/parameters/UuidId" }
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200": { description: "Finished (or failed, see `status`)", content: { application/json: { schema: { $ref: "#/components/schemas/NdviAnalysis" } } } }
+        "202": { description: Being computed, content: { application/json: { schema: { $ref: "#/components/schemas/TaskAccepted" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { description: No usable pair for these dates (`PAIR_UNAVAILABLE`), content: { application/json: { schema: { $ref: "#/components/schemas/PairUnavailable" } } } }
+
+  /ndvi-tasks/{id}:
+    get:
+      summary: Poll an NDVI task (analysis or plots)
+      operationId: getNdviTask
+      parameters: [{ $ref: "#/components/parameters/UuidId" }]
+      responses:
+        "200": { description: Finished or failed, content: { application/json: { schema: { type: object } } } }
+        "202": { description: Still queued or running, content: { application/json: { schema: { $ref: "#/components/schemas/TaskAccepted" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /plots:
+    get:
+      summary: Land-cover plots of the area with NDVI dynamics, trend and priority
+      description: >
+        A plot is a connected ESA WorldCover patch (>= 1 ha) of one class (cropland, grassland, tree cover, shrubland,
+        bare, wetland), not a cadastral parcel; `kind` is the land-cover class, not a crop species. Sorted by
+        `priority_rank` (plots whose NDVI is falling first). Computed by a worker task like `ndvi-analysis`
+        (202 first, then 200). 409 `no_scenes` if the area has fewer than 3 observation dates.
+      operationId: getPlots
+      parameters: [{ name: aoi_id, in: query, required: false, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: "Finished (or failed, see `status`)", content: { application/json: { schema: { $ref: "#/components/schemas/Plots" } } } }
+        "202": { description: Being computed, content: { application/json: { schema: { $ref: "#/components/schemas/TaskAccepted" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
   /districts:
     get:
       summary: Pre-computed Challenge 4 districts (annual forest loss 2018-2025)
@@ -448,6 +524,117 @@ components:
           type: array
           description: Present only when non-empty (e.g. different seasons, FIRMS unavailable).
           items: { type: string }
+
+    Territory:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        area_km2: { type: number }
+        bbox: { type: array, items: { type: number }, minItems: 4, maxItems: 4, description: "[west, south, east, north]" }
+        boundary: { $ref: "#/components/schemas/GeoJsonPolygon" }
+        source: { $ref: "#/components/schemas/ImagerySource" }
+        scenes: { type: object, properties: { count: { type: integer }, first: { type: string, format: date, nullable: true }, last: { type: string, format: date, nullable: true } } }
+
+    ImagerySource:
+      type: object
+      properties:
+        name: { type: string }
+        type: { type: string }
+        provider: { type: string }
+        resolution_m: { type: number }
+        revisit_days: { type: number }
+        coverage: { type: string }
+        limitations: { type: array, items: { type: string } }
+
+    Dates:
+      type: object
+      properties:
+        aoi_id: { type: string, format: uuid }
+        bounds: { type: array, items: { type: array, items: { type: number } }, nullable: true, description: "[[south, west], [north, east]] of the images" }
+        scenes:
+          type: array
+          items:
+            type: object
+            properties:
+              date: { type: string, format: date }
+              cloud_pct: { type: number, description: "Share of the area without a clear observation" }
+              ndvi_mean: { type: number, nullable: true }
+              preview: { type: string, example: /layers/scenes/<aoi>/2024-06-08_preview.png }
+              ndvi_map: { type: string, example: /layers/scenes/<aoi>/2024-06-08_ndvi.png }
+        rules: { type: object, properties: { min_gap_days: { type: integer }, max_cloud_pct: { type: number } } }
+        pairs: { type: array, items: { $ref: "#/components/schemas/DatePair" } }
+        recommended: { allOf: [{ $ref: "#/components/schemas/DatePair" }], nullable: true }
+
+    DatePair:
+      type: object
+      properties:
+        before: { type: string, format: date }
+        after: { type: string, format: date }
+        days: { type: integer }
+
+    TaskAccepted:
+      type: object
+      properties:
+        task_id: { type: string, format: uuid }
+        status: { type: string, enum: [queued, running] }
+
+    PairUnavailable:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, enum: [PAIR_UNAVAILABLE] }
+            message: { type: string }
+            available_pairs: { type: array, items: { $ref: "#/components/schemas/DatePair" } }
+
+    NdviAnalysis:
+      type: object
+      properties:
+        task_id: { type: string, format: uuid }
+        aoi_id: { type: string, format: uuid }
+        status: { type: string, enum: [done, failed] }
+        error: { type: string, description: "When status is failed" }
+        date_before: { type: string, format: date }
+        date_after: { type: string, format: date }
+        bbox: { type: array, items: { type: number }, description: "[west, south, east, north]" }
+        bounds: { type: array, items: { type: array, items: { type: number } } }
+        ndvi: { type: object, properties: { before: { type: number }, after: { type: number }, mean_change: { type: number } } }
+        images:
+          type: object
+          description: Overlay PNGs placed by `bounds`.
+          properties:
+            before: { type: string }
+            after: { type: string }
+            change: { type: string, description: "RGBA: red = NDVI decline, green = growth" }
+            ndvi_before: { type: string }
+            ndvi_after: { type: string }
+        zones:
+          type: object
+          description: "FeatureCollection; properties: id, kind (decline|growth), area_ha, mean_dndvi, ndvi_before, ndvi_after. |dNDVI| >= 0.15, >= 0.5 ha."
+        series:
+          type: object
+          properties:
+            territory: { type: array, items: { $ref: "#/components/schemas/NdviPoint" } }
+            decline_zones: { type: array, items: { $ref: "#/components/schemas/NdviPoint" }, description: "Mean NDVI of all decline zones on every saved scene date" }
+        source: { $ref: "#/components/schemas/ImagerySource" }
+        params: { type: object }
+
+    Plots:
+      type: object
+      properties:
+        task_id: { type: string, format: uuid }
+        aoi_id: { type: string, format: uuid }
+        status: { type: string, enum: [done, failed] }
+        error: { type: string }
+        plots:
+          type: object
+          description: >
+            FeatureCollection sorted by priority_rank. Properties: id, kind, worldcover_class, area_ha, ndvi (latest clear),
+            ndvi_date, trend_per_30d, dynamics [{date, ndvi}], score, priority (high|medium|low), priority_rank.
+            `notes` explains the definitions.
+        source: { $ref: "#/components/schemas/ImagerySource" }
 
     DistrictSummary:
       type: object

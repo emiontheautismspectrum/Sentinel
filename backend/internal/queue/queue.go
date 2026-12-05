@@ -31,7 +31,16 @@ type Message struct {
 }
 
 func (q *Queue) PushAnalysis(ctx context.Context, jobID string) error {
-	b, err := json.Marshal(Message{JobID: jobID, Type: "analysis"})
+	return q.push(ctx, Message{JobID: jobID, Type: "analysis"})
+}
+
+// PushNDVI queues an NDVI task (change zones or plots); the worker reads the task from PostgreSQL.
+func (q *Queue) PushNDVI(ctx context.Context, taskID string) error {
+	return q.push(ctx, Message{JobID: taskID, Type: "ndvi"})
+}
+
+func (q *Queue) push(ctx context.Context, m Message) error {
+	b, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}

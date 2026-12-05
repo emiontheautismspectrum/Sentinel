@@ -20,6 +20,7 @@ import psycopg
 import redis
 
 import causes
+import ndvi_tasks
 import scenes
 from pipeline import config, run
 from pipeline.errors import PipelineError
@@ -281,6 +282,71 @@ def start_heartbeat(rdb: redis.Redis, interval: float = 10.0) -> None:
     threading.Thread(target=beat, name="heartbeat", daemon=True).start()
 
 
+def load_scene_rows(conn: psycopg.Connection, aoi_id: str) -> list[dict]:
+    """Scenes of an area whose NDVI map file exists, as ndvi_tasks expects them."""
+    rows = []
+    for d, cloud, ndvi, preview, ndvi_map, bounds in conn.execute(
+            "SELECT date, cloud_pct, ndvi_mean, preview, ndvi_map, bounds FROM scene WHERE aoi_id = %s ORDER BY date",
+            (aoi_id,)).fetchall():
+        f = config.RESULTS_DIR / ndvi_map.removeprefix("/layers/")
+        if f.is_file():
+            rows.append({"date": d, "cloud_pct": cloud, "ndvi_mean": ndvi, "preview": preview,
+                         "ndvi_url": ndvi_map, "ndvi_file": f, "bounds": bounds})
+    return rows
+
+
+def process_ndvi(conn: psycopg.Connection, task_id: str) -> None:
+    """NDVI change zones between two dates, or land-cover plots with NDVI dynamics (see ndvi_tasks.py)."""
+    with conn.transaction():
+        row = conn.execute(
+            """UPDATE ndvi_task SET status = 'running', started_at = now()
+               WHERE id = %s AND status = 'queued' RETURNING aoi_id, kind, date_before, date_after""",
+            (task_id,)).fetchone()
+    if row is None:
+        log.info("ndvi task %s is not queued, skipping", task_id)
+        return
+    aoi_id, kind, d0, d1 = str(row[0]), row[1], row[2], row[3]
+    log.info("ndvi task %s running: %s %s", task_id, kind, aoi_id)
+    try:
+        rows = load_scene_rows(conn, aoi_id)
+        if not rows:
+            raise PipelineError("The area has no saved scene maps; run an analysis first.")
+        if kind == "analysis":
+            have = {r["date"] for r in rows}
+            if d0 not in have or d1 not in have:
+                raise PipelineError(f"No saved NDVI map for {d0} or {d1}.")
+            series = [{"date": d, "ndvi": v} for d, v in conn.execute(
+                "SELECT date, ndvi FROM ndvi_timeseries WHERE aoi_id = %s ORDER BY date", (aoi_id,)).fetchall()]
+            series = [{"date": r["date"].isoformat(), "ndvi": round(r["ndvi"], 4)} for r in series]
+            result = ndvi_tasks.analysis(rows, series, d0, d1, config.RESULTS_DIR / "scenes" / aoi_id,
+                                         f"/layers/scenes/{aoi_id}")
+        else:
+            from pipeline import aoi as aoi_mod
+            from pipeline.reference.worldcover import landcover
+
+            geometry = json.loads(conn.execute("SELECT ST_AsGeoJSON(geom) FROM aoi WHERE id = %s", (aoi_id,)).fetchone()[0])
+            with tempfile.TemporaryDirectory(prefix="aoi-") as tmp:
+                path = Path(tmp) / "aoi.geojson"
+                path.write_text(json.dumps({"type": "Feature", "properties": {"name": f"plots_{aoi_id[:8]}"},
+                                            "geometry": geometry}), encoding="utf-8")
+                area = aoi_mod.load_aoi(path)
+            classes = landcover(area.grid)
+            classes = classes * area.mask().astype(classes.dtype)  # 0 outside the area
+            result = {"plots": ndvi_tasks.plots(classes, area.grid.transform, area.grid.epsg, rows)}
+        result["kind"] = kind
+        conn.execute("UPDATE ndvi_task SET status = 'done', finished_at = now(), result = %s::jsonb WHERE id = %s",
+                     (json.dumps(result), task_id))
+        log.info("ndvi task %s done", task_id)
+    except PipelineError as exc:
+        log.warning("ndvi task %s failed: %s", task_id, exc)
+        conn.execute("UPDATE ndvi_task SET status = 'failed', error = %s, finished_at = now() WHERE id = %s",
+                     (str(exc)[:MAX_ERROR_LEN], task_id))
+    except Exception as exc:  # noqa: BLE001
+        log.exception("ndvi task %s crashed", task_id)
+        conn.execute("UPDATE ndvi_task SET status = 'failed', error = %s, finished_at = now() WHERE id = %s",
+                     (f"internal error: {exc.__class__.__name__}: {exc}"[:MAX_ERROR_LEN], task_id))
+
+
 def connect_db() -> psycopg.Connection:
     return psycopg.connect(os.environ["DATABASE_URL"], autocommit=True)
 
@@ -297,13 +363,17 @@ def main() -> None:
             if item is None:
                 continue
             try:
-                job_id = json.loads(item[1])["job_id"]
-            except (ValueError, KeyError, TypeError):
+                msg = json.loads(item[1])
+                job_id, kind = msg["job_id"], msg.get("type", "analysis")
+            except (ValueError, KeyError, TypeError, AttributeError):
                 log.error("bad queue message: %r", item[1])
                 continue
             if conn.closed:
                 conn = connect_db()
-            process(conn, job_id)
+            if kind == "ndvi":
+                process_ndvi(conn, job_id)
+            else:
+                process(conn, job_id)
         except (redis.RedisError, psycopg.OperationalError) as exc:
             log.error("connection problem: %s; retrying in 3 s", exc)
             import time

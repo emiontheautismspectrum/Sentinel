@@ -382,6 +382,67 @@ func TestDistrictsImportAndEndpoints(t *testing.T) {
 	}
 }
 
+func TestNDVITerritoryDatesPairsAndTasks(t *testing.T) {
+	e := setup(t, nil)
+	ctx := context.Background()
+	aoi := e.newAOI("area")
+	for _, row := range []struct {
+		d     string
+		cloud float64
+	}{{"2023-06-05", 2}, {"2023-07-15", 10}, {"2024-06-08", 4}, {"2024-06-18", 90}} {
+		e.exec(`INSERT INTO scene (aoi_id, date, cloud_pct, ndvi_mean, preview, ndvi_map, bounds)
+		        VALUES ($1, $2, $3, 0.5, '/p.png', '/n.png', '[[40.9,71.0],[40.95,71.05]]')`, aoi, row.d, row.cloud)
+	}
+	terr := e.json("GET", "/api/territory?aoi_id="+aoi, nil, 200)
+	if terr["scenes"].(map[string]any)["count"].(float64) != 4 || len(terr["bbox"].([]any)) != 4 || terr["source"] == nil {
+		t.Fatalf("territory: %v", terr)
+	}
+	dates := e.json("GET", "/api/dates?aoi_id="+aoi, nil, 200)
+	if rec := dates["recommended"].(map[string]any); rec["before"] != "2023-06-05" || rec["after"] != "2024-06-08" {
+		t.Fatalf("recommended: %v", rec)
+	}
+	// a cloudy date or a date without a scene is not a valid pair
+	bad := e.json("GET", "/api/aois/"+aoi+"/ndvi-analysis?from=2023-06-05&to=2024-06-18", nil, 422)
+	errObj := bad["error"].(map[string]any)
+	if errObj["code"] != "PAIR_UNAVAILABLE" || len(errObj["available_pairs"].([]any)) == 0 {
+		t.Fatalf("pair error: %v", bad)
+	}
+	e.json("GET", "/api/aois/"+aoi+"/ndvi-analysis?from=2023-07-15&to=2023-06-05", nil, 400)
+	e.json("GET", "/api/aois/"+uuid.NewString()+"/ndvi-analysis?from=2023-06-05&to=2024-06-08", nil, 404)
+
+	// a valid pair creates one queued task; asking again returns the same task, not a second one
+	before, _ := e.rdb.LLen(ctx, queue.AnalysisList).Result()
+	first := e.json("GET", "/api/aois/"+aoi+"/ndvi-analysis?from=2023-06-05&to=2024-06-08", nil, 202)
+	second := e.json("GET", "/api/aois/"+aoi+"/ndvi-analysis?from=2023-06-05&to=2024-06-08", nil, 202)
+	if first["task_id"] != second["task_id"] {
+		t.Fatalf("duplicate tasks: %v %v", first["task_id"], second["task_id"])
+	}
+	if after, _ := e.rdb.LLen(ctx, queue.AnalysisList).Result(); after != before+1 {
+		t.Fatalf("queue %d -> %d", before, after)
+	}
+	_ = e.rdb.LPop(ctx, queue.AnalysisList)
+
+	// the worker finishes it: result is served with source and ids
+	task := first["task_id"].(string)
+	e.exec(`UPDATE ndvi_task SET status='done', finished_at=now(), result='{"kind":"analysis","zones":{"type":"FeatureCollection","features":[]}}' WHERE id=$1`, task)
+	done := e.json("GET", "/api/aois/"+aoi+"/ndvi-analysis?from=2023-06-05&to=2024-06-08", nil, 200)
+	if done["status"] != "done" || done["source"] == nil || done["zones"] == nil {
+		t.Fatalf("done: %v", done)
+	}
+	if poll := e.json("GET", "/api/ndvi-tasks/"+task, nil, 200); poll["status"] != "done" {
+		t.Fatalf("poll: %v", poll)
+	}
+	// plots need at least 3 dates; a failed task is reported, not retried within a minute
+	e.json("GET", "/api/plots?aoi_id="+aoi, nil, 202)
+	_ = e.rdb.LPop(ctx, queue.AnalysisList)
+	e.exec(`UPDATE ndvi_task SET status='failed', error='boom', finished_at=now() WHERE kind='plots'`)
+	if f := e.json("GET", "/api/plots?aoi_id="+aoi, nil, 200); f["status"] != "failed" || f["error"] != "boom" {
+		t.Fatalf("failed plots: %v", f)
+	}
+	empty := e.newAOI("no scenes")
+	e.json("GET", "/api/plots?aoi_id="+empty, nil, 409)
+}
+
 func TestBearerToken(t *testing.T) {
 	e := setup(t, func(c *config.Config) { c.APIToken = "s3cret" })
 	e.token = ""

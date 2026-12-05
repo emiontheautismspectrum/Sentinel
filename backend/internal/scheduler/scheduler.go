@@ -79,6 +79,7 @@ func (s *Scheduler) Once(ctx context.Context) {
 	}
 
 	s.requeueStale(ctx)
+	s.maintainNDVITasks(ctx)
 
 	if n, err := s.store.CreateAlerts(ctx); err != nil {
 		slog.Error("create alerts", "err", err)
@@ -114,5 +115,29 @@ func (s *Scheduler) requeueStale(ctx context.Context) {
 		if !seen[id] && s.now().Sub(s.repushed[id]) > repushEvery {
 			delete(s.repushed, id)
 		}
+	}
+}
+
+// maintainNDVITasks fails stuck NDVI tasks and pushes lost ones again (they are short, 15 min is generous).
+func (s *Scheduler) maintainNDVITasks(ctx context.Context) {
+	if n, err := s.store.FailStuckNDVITasks(ctx, 15*time.Minute); err != nil {
+		slog.Error("ndvi watchdog", "err", err)
+	} else if n > 0 {
+		slog.Warn("ndvi watchdog: tasks marked failed (timeout)", "count", n)
+	}
+	ids, err := s.store.StaleQueuedNDVITasks(ctx, staleQueuedAge)
+	if err != nil {
+		slog.Error("stale ndvi tasks", "err", err)
+		return
+	}
+	for _, id := range ids {
+		if last, ok := s.repushed[id]; ok && s.now().Sub(last) < repushEvery {
+			continue
+		}
+		if err := s.queue.PushNDVI(ctx, id.String()); err != nil {
+			slog.Error("enqueue ndvi task", "task", id, "err", err)
+			continue
+		}
+		s.repushed[id] = s.now()
 	}
 }
