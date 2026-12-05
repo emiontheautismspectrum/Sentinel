@@ -53,12 +53,16 @@ func (s *Server) createMonitor(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listMonitors(w http.ResponseWriter, r *http.Request) {
-	ms, err := s.store.ListMonitors(r.Context())
+	pg, ok := parsePage(w, r)
+	if !ok {
+		return
+	}
+	ms, total, err := s.store.ListMonitors(r.Context(), pg)
 	if err != nil {
 		s.internal(w, "list monitors", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, ms)
+	writeList(w, ms, total)
 }
 
 func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
@@ -71,12 +75,16 @@ func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
 		}
 		isRead = &b
 	}
-	alerts, err := s.store.ListAlerts(r.Context(), isRead)
+	pg, ok := parsePage(w, r)
+	if !ok {
+		return
+	}
+	alerts, total, err := s.store.ListAlerts(r.Context(), isRead, pg)
 	if err != nil {
 		s.internal(w, "list alerts", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, alerts)
+	writeList(w, alerts, total)
 }
 
 func (s *Server) markAlertRead(w http.ResponseWriter, r *http.Request) {

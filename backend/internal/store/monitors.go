@@ -34,38 +34,90 @@ func (s *Store) CreateMonitor(ctx context.Context, aoi uuid.UUID, intervalDays i
 	return id, err
 }
 
-// ListMonitors returns monitors with the result of their latest job.
-func (s *Store) ListMonitors(ctx context.Context) ([]Monitor, error) {
-	rows, err := s.pool.Query(ctx, `
+const monitorSelect = `
 		SELECT m.id, m.aoi_id, m.interval_days, m.alert_threshold_ha, m.active, m.last_run_at,
 		       j.id, j.status, r.loss_area_ha, j.finished_at
 		FROM monitor m
 		LEFT JOIN LATERAL (
 		    SELECT id, status, finished_at FROM analysis_job
 		    WHERE monitor_id = m.id ORDER BY created_at DESC LIMIT 1) j ON true
-		LEFT JOIN analysis_result r ON r.job_id = j.id
-		ORDER BY m.last_run_at DESC NULLS LAST, m.id`)
+		LEFT JOIN analysis_result r ON r.job_id = j.id`
+
+func scanMonitor(r rowScanner) (Monitor, error) {
+	var m Monitor
+	var jobID *uuid.UUID
+	var status *string
+	var loss *float64
+	var fin *time.Time
+	if err := r.Scan(&m.ID, &m.AOIID, &m.IntervalDays, &m.AlertThresholdHa, &m.Active, &m.LastRunAt,
+		&jobID, &status, &loss, &fin); err != nil {
+		return m, err
+	}
+	if jobID != nil {
+		m.LastJob = &LastJob{JobID: *jobID, Status: *status, LossAreaHa: loss, FinishedAt: fin}
+	}
+	return m, nil
+}
+
+func (s *Store) GetMonitor(ctx context.Context, id uuid.UUID) (Monitor, error) {
+	m, err := scanMonitor(s.pool.QueryRow(ctx, monitorSelect+` WHERE m.id = $1`, id))
+	return m, notFound(err)
+}
+
+// MonitorPatch holds the fields a PATCH may change; nil means "leave as is".
+type MonitorPatch struct {
+	Active           *bool
+	IntervalDays     *int
+	AlertThresholdHa *float64
+}
+
+func (s *Store) UpdateMonitor(ctx context.Context, id uuid.UUID, p MonitorPatch) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE monitor SET active = COALESCE($2, active), interval_days = COALESCE($3, interval_days),
+		       alert_threshold_ha = COALESCE($4, alert_threshold_ha)
+		WHERE id = $1`, id, p.Active, p.IntervalDays, p.AlertThresholdHa)
 	if err != nil {
-		return nil, err
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteMonitor removes a monitor and its alerts; the analyses it started stay (monitor_id becomes NULL).
+func (s *Store) DeleteMonitor(ctx context.Context, id uuid.UUID) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM monitor WHERE id=$1`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ListMonitors returns monitors with the result of their latest job.
+func (s *Store) ListMonitors(ctx context.Context, pg Page) ([]Monitor, int, error) {
+	var total int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM monitor`).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.pool.Query(ctx, monitorSelect+`
+		ORDER BY m.last_run_at DESC NULLS LAST, m.id LIMIT $1 OFFSET $2`, pg.Limit, pg.Offset)
+	if err != nil {
+		return nil, 0, err
 	}
 	defer rows.Close()
 	out := []Monitor{}
 	for rows.Next() {
-		var m Monitor
-		var jobID *uuid.UUID
-		var status *string
-		var loss *float64
-		var fin *time.Time
-		if err := rows.Scan(&m.ID, &m.AOIID, &m.IntervalDays, &m.AlertThresholdHa, &m.Active, &m.LastRunAt,
-			&jobID, &status, &loss, &fin); err != nil {
-			return nil, err
-		}
-		if jobID != nil {
-			m.LastJob = &LastJob{JobID: *jobID, Status: *status, LossAreaHa: loss, FinishedAt: fin}
+		m, err := scanMonitor(rows)
+		if err != nil {
+			return nil, 0, err
 		}
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 
 // ScheduleDue creates an analysis job for every active monitor whose interval has passed
@@ -178,24 +230,35 @@ type Alert struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
-// ListAlerts returns alerts, newest first; isRead filters when non-nil.
-func (s *Store) ListAlerts(ctx context.Context, isRead *bool) ([]Alert, error) {
+// ListAlerts returns alerts, newest first; isRead filters when non-nil. The second value is the total.
+func (s *Store) ListAlerts(ctx context.Context, isRead *bool, pg Page) ([]Alert, int, error) {
+	var total int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM alert WHERE $1::boolean IS NULL OR is_read = $1`, isRead).Scan(&total); err != nil {
+		return nil, 0, err
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, monitor_id, job_id, loss_area_ha, is_read, created_at FROM alert
-		WHERE $1::boolean IS NULL OR is_read = $1 ORDER BY created_at DESC, id DESC`, isRead)
+		WHERE $1::boolean IS NULL OR is_read = $1 ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`,
+		isRead, pg.Limit, pg.Offset)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	out := []Alert{}
 	for rows.Next() {
 		var a Alert
 		if err := rows.Scan(&a.ID, &a.MonitorID, &a.JobID, &a.LossAreaHa, &a.IsRead, &a.CreatedAt); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		out = append(out, a)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
+}
+
+// MarkAllAlertsRead marks every unread alert read and returns how many changed.
+func (s *Store) MarkAllAlertsRead(ctx context.Context) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE alert SET is_read = true WHERE NOT is_read`)
+	return tag.RowsAffected(), err
 }
 
 func (s *Store) MarkAlertRead(ctx context.Context, id int64) error {

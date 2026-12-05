@@ -33,6 +33,55 @@ LOCAL_OFFSET = os.environ.get("ML_LOCAL_OFFSET", config.LOCAL_OFFSET_DEFAULT)  #
 FIRMS_KEY = os.environ.get("FIRMS_MAP_KEY") or None
 MAX_ERROR_LEN = 1000
 
+# pipeline.run.step name prefix -> (progress % when the step starts, stage text for the UI).
+# Downloading from Copernicus dominates the run time, hence the wide fetch ranges.
+STAGES = (
+    ("load AOI", 2, "Reading the area"),
+    ("fetch before", 5, "Downloading imagery (before)"),
+    ("cloud mask + composite before", 40, "Cloud mask and composite (before)"),
+    ("fetch after", 45, "Downloading imagery (after)"),
+    ("cloud mask + composite after", 80, "Cloud mask and composite (after)"),
+    ("indices", 85, "Computing NDVI / NBR / NDMI"),
+    ("forest mask", 88, "Forest mask"),
+    ("threshold model", 91, "Detecting forest loss"),
+    ("rf model", 91, "Detecting forest loss"),
+    ("vectorize", 94, "Building loss polygons"),
+    ("map layers", 96, "Rendering map layers"),
+)
+
+
+class Cancelled(Exception):
+    """The user cancelled the job; raised between pipeline steps."""
+
+
+def set_progress(conn: psycopg.Connection, job_id: str, percent: int, stage: str) -> bool:
+    """Store progress and return True if cancellation was requested."""
+    row = conn.execute(
+        "UPDATE analysis_job SET progress = %s, stage = %s WHERE id = %s AND status = 'running' "
+        "RETURNING cancel_requested",
+        (percent, stage, job_id),
+    ).fetchone()
+    return bool(row and row[0])
+
+
+def install_progress_hook(conn: psycopg.Connection, job_id: str) -> None:
+    """Wrap pipeline.run.step: report progress at the start of every known step, stop on cancel."""
+    original = getattr(run, "_orig_step", None) or run.step
+    run._orig_step = original
+
+    def step(name: str):
+        for prefix, percent, stage in STAGES:
+            if name.startswith(prefix):
+                try:
+                    if set_progress(conn, job_id, percent, stage):
+                        raise Cancelled()
+                except psycopg.Error as exc:  # progress is cosmetic: never fail the job because of it
+                    log.warning("progress update failed: %s", exc)
+                break
+        return original(name)
+
+    run.step = step
+
 
 def claim(conn: psycopg.Connection, job_id: str) -> dict | None:
     """queued -> running in one statement. None if the job is not queued (taken or unknown)."""
@@ -57,6 +106,14 @@ def fail(conn: psycopg.Connection, job_id: str, message: str) -> None:
         "UPDATE analysis_job SET status = 'failed', error = %s, finished_at = now() "
         "WHERE id = %s AND status = 'running'",
         (message[:MAX_ERROR_LEN], job_id),
+    )
+
+
+def cancelled(conn: psycopg.Connection, job_id: str) -> None:
+    conn.execute(
+        "UPDATE analysis_job SET status = 'cancelled', error = 'cancelled', finished_at = now() "
+        "WHERE id = %s AND status = 'running'",
+        (job_id,),
     )
 
 
@@ -119,9 +176,16 @@ def process(conn: psycopg.Connection, job_id: str) -> None:
         return
     log.info("job %s running: %s %s vs %s", job_id, job["source"], job["before"], job["after"])
     try:
+        install_progress_hook(conn, job_id)
         out_dir = run_pipeline(job_id, job)
+        if set_progress(conn, job_id, 98, "Saving results"):
+            raise Cancelled()
         save_result(conn, job_id, out_dir, job)
+        conn.execute("UPDATE analysis_job SET progress = 100, stage = 'Done' WHERE id = %s", (job_id,))
         log.info("job %s done", job_id)
+    except Cancelled:
+        log.info("job %s cancelled by the user", job_id)
+        cancelled(conn, job_id)
     except PipelineError as exc:  # expected failures: bad AOI, too cloudy, no auth, no network
         log.warning("job %s failed: %s", job_id, exc)
         fail(conn, job_id, str(exc))

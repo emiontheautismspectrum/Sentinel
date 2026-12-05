@@ -70,12 +70,16 @@ func (s *Server) createAOI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listAOIs(w http.ResponseWriter, r *http.Request) {
-	aois, err := s.store.ListAOIs(r.Context())
+	pg, ok := parsePage(w, r)
+	if !ok {
+		return
+	}
+	aois, total, err := s.store.ListAOIs(r.Context(), pg)
 	if err != nil {
 		s.internal(w, "list aois", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, aois)
+	writeList(w, aois, total)
 }
 
 // ---- Analyses ----
