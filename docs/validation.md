@@ -274,7 +274,7 @@ Degenerate intervals (read these with care):
 
 #### Labelling of `uz_test_zaamin`
 
-**Limitation.** Two interpreters labelled the sheet independently: Emi (human), Claude (AI). The second interpreter, Claude, is an AI, not a human. Before labelling it saw the first two records of `points_uz_test_zaamin.json` (P001 and P002, both in the predicted_no_loss stratum, with their stratum and both models' predictions); it labelled the other 98 points blind to strata and model outputs. The disagreements were adjudicated by Claude itself (`labels_uz_test_zaamin.csv`, reasons in `label_review_uz_test_zaamin.csv`), so the final labels are not independent of interpreter 2.
+**Limitation.** Two interpreters labelled the sheet independently: Emi (human), Claude (AI). The second interpreter, Claude, is an AI, not a human. Before labelling it saw the first two records of `docs/validation/labels/uz_test_zaamin/points_uz_test_zaamin.json` (P001 and P002, both in the predicted_no_loss stratum, with their stratum and both models' predictions); it labelled the other 98 points blind to strata and model outputs. The disagreements were adjudicated by Claude itself (`docs/validation/labels/uz_test_zaamin/labels_uz_test_zaamin.csv`, reasons in `docs/validation/labels/uz_test_zaamin/label_review_uz_test_zaamin.csv`), so the final labels are not independent of interpreter 2.
 
 Agreement, Emi (human) vs Claude (AI) (counts over the 100 sample points, 50 in predicted_loss, 50 in predicted_no_loss, not weighted by area): the same label on 63; both decided (loss or no_loss) on 65, agreeing on 62 (95%), Cohen's kappa 0.90; unsure: Emi (human) 30, Claude (AI) 5. Decided disagreements: P001, P003, P017. Of the points Claude (AI) saw before labelling, P001 is one of these disagreements.
 
@@ -285,7 +285,7 @@ Agreement, Emi (human) vs Claude (AI) (counts over the 100 sample points, 50 in 
 | unsure | 7 | 22 | 1 | 0 |
 | empty | 1 | 0 | 0 | 0 |
 
-Final labels (`labels_uz_test_zaamin.csv`, adjudicated by Claude (AI)): the same as Emi (human)'s on 66 of 100 points, Claude (AI)'s on 97 of 100 points.
+Final labels (`docs/validation/labels/uz_test_zaamin/labels_uz_test_zaamin.csv`, adjudicated by Claude (AI)): the same as Emi (human)'s on 66 of 100 points, Claude (AI)'s on 97 of 100 points.
 
 Labels by stratum (loss / no_loss / unsure / empty):
 
@@ -342,7 +342,7 @@ Impurity importances favour features that are correlated with each other (the th
   Uzbekistan: WorldCover 2021 tree cover, which includes open woodland and orchards.
 - **Small samples.** Level 2 has 4 AOIs in 2 countries (Kazakhstan, Kyrgyzstan; none in Tajikistan, see HOLDOUT.md). Level 1 has 100 points in `uz_test_zaamin`, 100 points in `uz_demo_namangan`. Level 1 confidence intervals are wide; a difference between the models inside
   them is not evidence that one is better.
-- **Level 1 labels of `uz_test_zaamin` are not independent of an AI interpreter.** The second interpreter, Claude, is an AI, not a human. Before labelling it saw the first two records of `points_uz_test_zaamin.json` (P001 and P002, both in the predicted_no_loss stratum, with their stratum and both models' predictions); it labelled the other 98 points blind to strata and model outputs. The disagreements were adjudicated by Claude itself (`labels_uz_test_zaamin.csv`, reasons in `label_review_uz_test_zaamin.csv`), so the final labels are not independent of interpreter 2. Precision there is measured against these labels; recall is poorly constrained (see Level 1).
+- **Level 1 labels of `uz_test_zaamin` are not independent of an AI interpreter.** The second interpreter, Claude, is an AI, not a human. Before labelling it saw the first two records of `docs/validation/labels/uz_test_zaamin/points_uz_test_zaamin.json` (P001 and P002, both in the predicted_no_loss stratum, with their stratum and both models' predictions); it labelled the other 98 points blind to strata and model outputs. The disagreements were adjudicated by Claude itself (`docs/validation/labels/uz_test_zaamin/labels_uz_test_zaamin.csv`, reasons in `docs/validation/labels/uz_test_zaamin/label_review_uz_test_zaamin.csv`), so the final labels are not independent of interpreter 2. Precision there is measured against these labels; recall is poorly constrained (see Level 1).
 <!-- STAGE2:END -->
 
 ## Challenge 4: district loss 2018-2025
@@ -700,7 +700,7 @@ Before / after the forest-context filter: both maps scored against the same Hans
 
 Bostanlyk Level 1, sheet `c4_bostanlyk_2023_2024` (60 points spread over the forest domain of the district run, strata {'predicted_loss': 30, 'predicted_no_loss': 30}). **The estimate covers only pair 2023_2024** (2023-07-01/2023-08-31 vs 2024-07-01/2024-08-31, July-August composites), not the other annual pairs, the 2018->2025 pair or the dated layer.
 
-Interpreters: Emi (human) and **Claude, an AI**, as second interpreter (labels recorded, per the owner, blind and before reading Emi's file). They differ on 19 points; **Emi adjudicated all of them after seeing the AI's labels** and accepted the AI's label on 19 of 19. The final labels are therefore the AI's labels on every point (Emi left P029 empty). Emi's original labels below are the final labels except at the review points, where `label_review_c4_bostanlyk_2023_2024.csv` records her original label.
+Interpreters: Emi (human) and **Claude, an AI**, as second interpreter (labels recorded, per the owner, blind and before reading Emi's file). They differ on 19 points; **Emi adjudicated all of them after seeing the AI's labels** and accepted the AI's label on 19 of 19. The final labels are therefore the AI's labels on every point (Emi left P029 empty). Final labels: `docs/validation/labels/c4_bostanlyk_2023_2024/labels_c4_bostanlyk_2023_2024.csv`; the AI's blind labels: `docs/validation/labels/c4_bostanlyk_2023_2024/claude_labels_c4_bostanlyk_2023_2024.csv`; points: `docs/validation/labels/c4_bostanlyk_2023_2024/points_c4_bostanlyk_2023_2024.json`. Emi's original labels: `docs/validation/labels/c4_bostanlyk_2023_2024/emi_labels_c4_bostanlyk_2023_2024.csv` (restored by the owner from a copy taken before the original was deleted on 2026-12-05); it matches the emi_original column of `docs/validation/labels/c4_bostanlyk_2023_2024/label_review_c4_bostanlyk_2023_2024.csv` on the review points and the final labels elsewhere.
 
 Points per stratum (final labels; unsure points are excluded from the estimates):
 
