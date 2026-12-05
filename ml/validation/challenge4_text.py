@@ -131,14 +131,31 @@ def _district_section(load, d: str) -> str:
                      "The estimate extrapolates from these two jobs; backend time per input megapixel varies "
                      f"between jobs (here {_rate(dry['sample_uz_test_zaamin'])} and {_rate(dry['calibration_tile'])} "
                      "s/MP of wall time), so it is a rough figure.")
+        m = dry.get("measured")
+        if m:
+            src = sorted({f"{j['district']} {j['year']}" for j in m["jobs"]})
+            lines.append(f"Second estimate from whole-district jobs already run ({', '.join(src)}; the slowest one, "
+                         "with the start-up time from the uz_test_zaamin job): "
+                         f"~{m['per_year_job']['wall_s'] / 60:.1f} min and ~{m['per_year_job']['credits']} credits per "
+                         f"year; all pairs {m['estimate']['total_minutes']} min (~{m['estimate']['credits']} credits), "
+                         f"only 2018->2025 {m['estimate_period_only']['total_minutes']} min "
+                         f"(~{m['estimate_period_only']['credits']} credits). Decision uses the "
+                         f"{dry.get('estimate_used', 'calibration')} estimate: all pairs "
+                         f"{'over' if dry['over_limit'] else 'within'} the limit, 2018->2025 only "
+                         f"{'over' if dry['over_limit_period_only'] else 'within'} the limit.")
         lines.append("")
     if not run:
         lines.append("No district run (the dry-run estimate is over the 60 min limit and no run was started).")
         return "\n".join(lines)
     t = run["timings"]
+    walls = [j["wall_s"] for js in run["openeo"]["per_year"].values() for j in js if j.get("wall_s")]
+    wall_txt = f"{min(walls) / 60:.1f}-{max(walls) / 60:.1f} min per job" if walls else "n/a"
     lines.append(f"Run: pairs = {run['pairs']}, min patch {run['min_patch_ha']} ha, {run['openeo']['jobs']} openEO "
-                 f"jobs, {run['openeo']['credits']} credits, {t['total_s'] / 60:.1f} min in total "
-                 f"(composites {t['composites_s'] / 60:.1f} min). Undated loss: {run['undated_ha']} ha. "
+                 f"jobs ({wall_txt}, two at a time), {run['openeo']['credits']} credits; local processing of the last "
+                 f"(re)run {(t['total_s'] - t.get('composites_s', 0)) / 60:.1f} min. "
+                 + ("Only the 2018->2025 pair was run (the annual series is over the time limit), so no loss is "
+                    "dated. " if run["pairs"] == "period" else "")
+                 + f"Undated loss: {run['undated_ha']} ha. "
                  f"FIRMS checked: {run['firms_checked']} ({run['firms_note'] or 'ok'}); roads checked: "
                  f"{run['roads_checked']} ({run['roads_note'] or 'ok'}); forest units: "
                  f"{', '.join(run['forest_units']) or run['forest_units_note']}.")

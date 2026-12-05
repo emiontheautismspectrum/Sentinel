@@ -99,6 +99,26 @@ def _linear(x0, y0, x1, y1, x):
     return y0 + slope * (x - x0)
 
 
+def _district_jobs(season, years, min_tiles: int = 5) -> list[dict]:
+    """Job numbers of earlier whole-district composite jobs (any C4 district, these years)."""
+    from .c4 import composites as C
+    from .c4.area import load_area
+    from .c4.prepare import area_path
+
+    out = []
+    for d in config.C4_DISTRICTS:
+        try:
+            area = load_area(*area_path(d))
+        except PipelineError:
+            continue
+        for y in years:
+            for rec in C._manifest(C.year_dir(area, y, season))["jobs"]:
+                n = _job_numbers(rec)
+                if (rec.get("tiles") or 0) >= min_tiles and n["input_mp"] and n["wall_s"]:
+                    out.append({"district": d, "year": y, **n})
+    return out
+
+
 def dry_run(args, district: str) -> dict:
     import numpy as np
 
@@ -177,6 +197,32 @@ def dry_run(args, district: str) -> dict:
     }
     est["over_limit"] = total_min > config.C4_MAX_DISTRICT_MINUTES
     est["over_limit_period_only"] = oe2 + local2 > config.C4_MAX_DISTRICT_MINUTES
+    # Second estimate from whole-district jobs already run (small calibration jobs are dominated by the
+    # fixed start-up time of a batch job, so a linear extrapolation from them can be far off).
+    jobs = _district_jobs(args.season_t, range(args.year_range[0], args.year_range[1] + 1))
+    if jobs:
+        # wall = c + r * MP through the uz_test_zaamin job; r = the slowest district job (conservative)
+        r = max((j["wall_s"] - a["wall_s"]) / (j["input_mp"] - a["input_mp"]) for j in jobs)
+        c = max(a["wall_s"] - r * a["input_mp"], 0.0)
+        wall_m = c + r * mp_year
+        cred_m = max(j["credits"] / j["input_mp"] for j in jobs if j["credits"] is not None) * mp_year
+
+        def total_m(years_n):
+            return math.ceil(years_n / ASSUMED_PARALLEL_JOBS) * wall_m / 60 + local_min * years_n / n_years
+
+        est["measured"] = {
+            "jobs": jobs, "per_year_job": {"wall_s": round(wall_m), "credits": round(cred_m, 1)},
+            "estimate": {"total_minutes": round(total_m(n_years), 1), "credits": round(n_years * cred_m, 1)},
+            "estimate_period_only": {"total_minutes": round(total_m(2), 1), "credits": round(2 * cred_m, 1)},
+            "method": "wall = c + r * input MP, r from the slowest whole-district job (any district) against the "
+                      "uz_test_zaamin job; credits proportional to input MP at the highest rate seen",
+        }
+        est["calibration_over_limit"] = {"all": est["over_limit"], "period": est["over_limit_period_only"]}
+        est["over_limit"] = total_m(n_years) > config.C4_MAX_DISTRICT_MINUTES
+        est["over_limit_period_only"] = total_m(2) > config.C4_MAX_DISTRICT_MINUTES
+        est["estimate_used"] = "measured"
+    else:
+        est["estimate_used"] = "calibration"
     out = config.C4_RESULTS_DIR / district
     out.mkdir(parents=True, exist_ok=True)
     (out / "dry_run.json").write_text(json.dumps(est, indent=1), encoding="utf-8")
@@ -190,11 +236,18 @@ def dry_run(args, district: str) -> dict:
           f"(proportional bound {cred_prop:.0f})")
     print(f"  estimate: openEO {e['openeo_minutes']} min + local {e['local_minutes']} min = {e['total_minutes']} min; "
           f"credits ~{e['credits']} (up to {e['credits_upper']})")
-    print("  OVER the limit of %g min: not starting the district." % config.C4_MAX_DISTRICT_MINUTES
-          if est["over_limit"] else "  within the limit of %g min." % config.C4_MAX_DISTRICT_MINUTES)
     e2 = est["estimate_period_only"]
-    print(f"  only the {args.year_range[0]}->{args.year_range[1]} pair (--pairs period): {e2['total_minutes']} min, "
-          f"credits ~{e2['credits']}" + (" (over the limit)" if est["over_limit_period_only"] else " (within the limit)"))
+    print(f"  only the {args.year_range[0]}->{args.year_range[1]} pair: {e2['total_minutes']} min, credits ~{e2['credits']}")
+    if "measured" in est:
+        m = est["measured"]
+        print(f"  from {len(m['jobs'])} whole-district job(s) already run: ~{m['per_year_job']['wall_s'] / 60:.1f} min "
+              f"and ~{m['per_year_job']['credits']} credits per year -> all pairs {m['estimate']['total_minutes']} min "
+              f"(~{m['estimate']['credits']} credits), only {args.year_range[0]}->{args.year_range[1]} "
+              f"{m['estimate_period_only']['total_minutes']} min (~{m['estimate_period_only']['credits']} credits)")
+    lim = config.C4_MAX_DISTRICT_MINUTES
+    print(f"  using the {est['estimate_used']} estimate: all pairs "
+          + ("OVER" if est["over_limit"] else "within") + f" the limit of {lim:g} min; period only "
+          + ("OVER" if est["over_limit_period_only"] else "within") + " the limit.")
     _ = np  # keep the import local to the dry run
     return est
 
