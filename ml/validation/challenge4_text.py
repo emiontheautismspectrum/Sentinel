@@ -86,11 +86,25 @@ def _patch_section(load) -> str:
         for mp in config.C4_MIN_PATCH_CHOICES:
             acc = load(R / f"patch_{mp}_{aoi}" / "accuracy_hansen.json")
             if acc:
-                hs.append(f"`{aoi}` at {mp} ha: Hansen {sum(x['hansen_loss_ha'] for x in acc['pairs']):.2f} ha, ours "
-                          f"{sum(x['pipeline_loss_ha'] for x in acc['pairs']):.2f} ha")
+                nz = [f"{x['pair']} {x['hansen_loss_ha']:.2f} / {x['pipeline_loss_ha']:.2f}" for x in acc["pairs"]
+                      if x["hansen_loss_ha"] or x["pipeline_loss_ha"]]
+                hs.append(f"`{aoi}` at {mp} ha: " + (", ".join(nz) if nz else "none in any pair"))
     if hs:
-        lines += ["", "Loss in the decidable forest of each pair, summed over the 8 pairs (Hansen GFC as reference): "
-                  + "; ".join(hs) + "."]
+        lines += ["", "Loss in the decidable forest of each pair, Hansen GFC / ours, ha (pairs where either is "
+                  "non-zero; the 2018_2025 pair overlaps the annual ones): " + "; ".join(hs) + "."]
+        demo = load(R / f"patch_{config.C4_MIN_PATCH_HA}_uz_demo_bostanliq" / "accuracy_hansen.json")
+        missed = [x for x in (demo or {}).get("pairs", []) if x["hansen_loss_ha"] > 2 * x["pipeline_loss_ha"]]
+        if missed:
+            parts = []
+            for x in missed:
+                yrs = ", ".join(f"{y}: {v:.2f}" for y, v in (x.get("hansen_loss_by_year_ha") or {}).items() if v)
+                parts.append(f"{x['pair']} (Hansen by year {yrs or 'n/a'} ha; "
+                             f"{x.get('hansen_loss_raw_detected_ha', 'n/a')} ha of it pass the threshold before "
+                             "the patch filter)")
+            lines[-1] += (" At the default size the product maps much less than Hansen in `uz_demo_bostanliq`: "
+                          + "; ".join(parts) + ". A Hansen loss year is a calendar year, while the after-composite "
+                          "ends on 31 August, so Hansen loss from September on cannot appear in our pair; whether "
+                          "that explains it was not checked against later imagery.")
     return "\n".join(lines)
 
 

@@ -101,6 +101,7 @@ def hansen_eval(name: str, kind: str = "district", aoi: Path | None = None) -> d
     prep = prepare(path, kind)
     g = prep.area.grid
     loss, dec = _read(out / "pairs_loss.tif"), _read(out / "pairs_decidable.tif")
+    raw = _read(out / "pairs_raw.tif")
     hansen = load_hansen(g)
     px_ha = g.pixel_area_m2 / 1e4
     rows = []
@@ -118,6 +119,9 @@ def hansen_eval(name: str, kind: str = "district", aoi: Path | None = None) -> d
             "forest_mask": f"WorldCover {p.mask_year}", "domain_ha": round(float(domain.sum()) * px_ha, 1),
             "pipeline_loss_ha": round(float((pred & domain).sum()) * px_ha, 2),
             "hansen_loss_ha": round(float((ref & domain).sum()) * px_ha, 2),
+            "hansen_loss_by_year_ha": {str(y): round(float(((hansen.lossyear == y - 2000) & domain).sum()) * px_ha, 2)
+                                       for y in range(y0, y1 + 1)},
+            "hansen_loss_raw_detected_ha": round(float((ref & domain & bit(raw, p.idx)).sum()) * px_ha, 2),
             "strict": {"confusion_matrix": cm, **scores(cm)},
             "tolerant": tolerant_tiled(pred, ref, domain, prep.tiles, g.pixel_size),
         })
