@@ -260,7 +260,7 @@ Note on `ca_kazakhstan_1`: the Hansen 2023 loss (436 ha in the domain) is not vi
 | `uz_test_zaamin` | rf | n/a | 0.000 [0.000, 0.074] | 0.000 [0.000, 0.000] | 98 used, 2 unsure, 0 unlabelled |
 | `uz_test_zaamin` | rf - threshold |  |  | -1.000 [-1.000, -1.000] | paired bootstrap |
 
-Design-based estimates with stratum weights (Stehman 2014; Olofsson et al. 2014), strata = union of both models' predicted loss vs the rest of the forest domain. Precision and recall intervals: Wilson score intervals with the effective sample size of the stratified estimate (at most the number of points behind it); F1 interval from a stratified bootstrap; the F1 difference has a paired bootstrap interval, and RF counts as better only when that interval is above 0. Source: `data/label_sheets/<aoi>/reference_<aoi>.json`.
+Design-based estimates with stratum weights (Stehman 2014; Olofsson et al. 2014), strata = union of both models' predicted loss vs the rest of the forest domain. Precision and recall intervals: Wilson score intervals with the effective sample size of the stratified estimate (at most the number of points behind it); F1 interval from a stratified bootstrap; the F1 difference has a paired bootstrap interval, and RF counts as better only when that interval is above 0. Source: `reference_<aoi>.json` in `docs/validation/labels/<aoi>/` (copies of the sheet's files, in git) when present, else in `data/label_sheets/<aoi>/`.
 
 Degenerate intervals (read these with care):
 
@@ -696,7 +696,7 @@ Before / after the forest-context filter: both maps scored against the same Hans
 
 ### Manual validation
 
-`uz_test_zaamin`, 2021-06-01/2021-08-31 vs 2022-06-01/2022-08-31 (**June-August** composites: the sheet was made for the stage 1/2 run, not for the July-August Challenge 4 maps, and its labels are not re-scored against them). Numbers as produced by `validation.reference_points` in the review-fix session (file `reference_uz_test_zaamin.json`, 2026-12-05 06:26 UTC), not recomputed: 98 points used (2 unsure); threshold precision 1.000 [0.926, 1.000], recall 1.000 [0.185, 1.000], F1 1.000 [1.000, 1.000] (95 % intervals; precision is the headline, recall is poorly constrained; second interpreter and adjudicator: Claude, see Level 1 above). This is an AOI of 16 km2 inside the Zaamin district, not the district.
+`uz_test_zaamin`, 2021-06-01/2021-08-31 vs 2022-06-01/2022-08-31 (**June-August** composites: the sheet was made for the stage 1/2 run, not for the July-August Challenge 4 maps, and its labels are not re-scored against them). Numbers as produced by `validation.reference_points` in the review-fix session (file `docs/validation/labels/uz_test_zaamin/reference_uz_test_zaamin.json`), not recomputed: 98 points used (2 unsure); threshold precision 1.000 [0.926, 1.000], recall 1.000 [0.185, 1.000], F1 1.000 [1.000, 1.000] (95 % intervals; precision is the headline, recall is poorly constrained; second interpreter and adjudicator: Claude, see Level 1 above). This is an AOI of 16 km2 inside the Zaamin district, not the district.
 
 Bostanlyk Level 1, sheet `c4_bostanlyk_2023_2024` (60 points spread over the forest domain of the district run, strata {'predicted_loss': 30, 'predicted_no_loss': 30}). **The estimate covers only pair 2023_2024** (2023-07-01/2023-08-31 vs 2024-07-01/2024-08-31, July-August composites), not the other annual pairs, the 2018->2025 pair or the dated layer.
 
