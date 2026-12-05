@@ -365,73 +365,340 @@ Rule (`config.C4_MIN_PATCH_*`, written down before any July-August run): run `uz
 
 Loss in the decidable forest of each pair, Hansen GFC / ours, ha (pairs where either is non-zero; the 2018_2025 pair overlaps the annual ones): `uz_control_ugam` at 0.1 ha: 2018_2019 0.00 / 0.23, 2022_2023 0.00 / 0.66, 2024_2025 0.00 / 0.80, 2018_2025 0.00 / 0.99; `uz_control_ugam` at 0.5 ha: 2018_2025 0.00 / 0.53; `uz_demo_bostanliq` at 0.1 ha: 2020_2021 0.00 / 1.98, 2021_2022 0.00 / 0.10, 2023_2024 0.00 / 0.15, 2024_2025 5.64 / 0.30, 2018_2025 3.22 / 0.86; `uz_demo_bostanliq` at 0.5 ha: 2020_2021 0.00 / 1.09, 2024_2025 5.64 / 0.00, 2018_2025 3.22 / 0.00. At the default size the product maps much less than Hansen in `uz_demo_bostanliq`: 2024_2025 (Hansen by year 2025: 5.64 ha; 0.38 ha of it pass the threshold before the patch filter); 2018_2025 (Hansen by year 2025: 3.22 ha; 0.03 ha of it pass the threshold before the patch filter). A Hansen loss year is a calendar year, while the after-composite ends on 31 August, so Hansen loss from September on cannot appear in our pair; whether that explains it was not checked against later imagery.
 
+### Forest mask: union and forest-context filter (stage 4, rule fixed before the runs)
+
+Rule (`config.C4_MASK_UNION_BEFORE_2021`, `config.C4_FOREST_*`, `pipeline/c4/forest.py`; committed before any run with it, values not changed afterwards): pairs that start before 2021 use the union of WorldCover 2020 (v100) and 2021 (v200) tree cover, later pairs WorldCover 2021. The two maps come from different algorithm versions, so a pixel that is tree in one map only is not evidence of change (ESA WorldCover 2021 v200 Product User Manual, https://zenodo.org/records/7254221). A tree pixel then stays only if its 8-connected tree-cover patch is at least 5 ha and no cropland (40) or built-up (50) pixel of the same year(s) lies within 30 m (pixel centres). Stage 3 used WorldCover 2020 alone before 2021 and no filter. Numbers from `validation.c4_mask_effect` (WorldCover only).
+
+| Area | Mask | Tree cover, ha | Forest after filter, ha | Kept | Removed: patch < 5 ha only | Removed: near cropland/built-up only | Removed: both |
+|---|---|---|---|---|---|---|---|
+| `zaamin` | pairs before 2021 | 20720 | 16624 | 80.2% | 3378 | 178 | 539 |
+| `zaamin` | pairs from 2021 | 19457 | 15874 | 81.6% | 3090 | 103 | 390 |
+| `bostanlyk` | pairs before 2021 | 39568 | 26807 | 67.7% | 8491 | 2484 | 1786 |
+| `bostanlyk` | pairs from 2021 | 38449 | 26689 | 69.4% | 8554 | 1744 | 1462 |
+| `uz_demo_namangan` | pairs before 2021 | 84 | 29 | 33.9% | 4 | 18 | 34 |
+| `uz_demo_namangan` | pairs from 2021 | 80 | 31 | 39.2% | 8 | 13 | 27 |
+| `uz_demo_bostanliq` | pairs before 2021 | 535 | 458 | 85.6% | 62 | 12 | 4 |
+| `uz_demo_bostanliq` | pairs from 2021 | 531 | 449 | 84.5% | 70 | 9 | 3 |
+
+`uz_demo_namangan` and `uz_demo_bostanliq` are HOLDOUT AOIs (`ml/aois/HOLDOUT.md`): reported here, nothing was tuned on them.
+
+WorldCover 2020 tree cover that WorldCover 2021 maps as cropland or built-up (removed, with 30 m around it, from the mask of pairs before 2021, so such conversion is not searched there): `zaamin` 67 ha, `bostanlyk` 228 ha, `uz_demo_namangan` 2 ha, `uz_demo_bostanliq` 0 ha. Part of it is real conversion, part is the difference between the two WorldCover algorithms.
+
+Zaamin, stage-3 polygons of 2018->2025 (23, 25.33 ha): 18 (12.25 ha) fall out of the new mask (removed if less than 50% of its pixels are in the new baseline mask). The five largest: #1 5.89 ha degradation, 100% in the mask, kept; #2 4.79 ha degradation, 100% in the mask, kept; #3 1.25 ha logging, 0% in the mask, removed; #4 0.97 ha degradation, 100% in the mask, kept; #5 0.95 ha fire, 0% in the mask, removed.
+
+Bostanlyk, stage-3 polygons of 2018->2025 (126, 163.53 ha): 56 (58.4 ha) fall out of the new mask (removed if less than 50% of its pixels are in the new baseline mask). The five largest: #1 11.36 ha logging, 72% in the mask, kept; #2 6.96 ha fire, 93% in the mask, kept; #3 6.14 ha degradation, 99% in the mask, kept; #4 5.56 ha fire, 27% in the mask, removed; #5 5.52 ha fire, 28% in the mask, removed.
+
+`uz_demo_bostanliq`, whole annual series 2018-2025 from the cached composites (no new openEO jobs): without the filter 0.94 ha in 1 polygons, with it 0.68 ha in 1 polygons (all years, dated + undated). Hansen loss in the unfiltered domain by annual pair: 2024_2025 5.64 ha.
+
+### Radiometric consistency of the yearly composites
+
+Median over stable forest (tree in WorldCover 2020 and 2021, inside both filtered forest masks and the domain, with a clear observation; up to 5000 random pixels per tile) of each cached July-August composite (`validation.c4_radiometry`). Last column: Sentinel-2 L2A scenes over the area in July-August with cloud cover within the pipeline limit, by processing baseline (CDSE STAC). Every baseline from 04.00 on (January 2022), also the 05.00 reprocessing of older years (Collection 1), stores reflectance with a -1000 DN offset; a backend that did not remove it would add about +0.1 to every band in those years, so B02 over forest would be 0.1 or more instead of about 0.04. Nothing is rescaled.
+
+`zaamin` (stable forest 10127 ha):
+
+| Year | B02 | B04 | B08 | NDVI | Median clear obs. | Tiles | L2A scenes by baseline |
+|---|---|---|---|---|---|---|---|
+| 2018 | 0.0423 | 0.0782 | 0.2417 | 0.504 | 21 | 37/37 | 05.00: 50 |
+| 2019 | 0.0378 | 0.0652 | 0.2608 | 0.599 | 20 | 37/37 | 05.00: 51 |
+| 2020 | 0.0340 | 0.0626 | 0.2540 | 0.599 | 12 | 37/37 | 05.00: 47 |
+| 2021 | 0.0442 | 0.0761 | 0.2398 | 0.507 | 12 | 37/37 | 05.00: 44 |
+| 2022 | 0.0420 | 0.0702 | 0.2492 | 0.557 | 18 | 37/37 | 05.10: 44 |
+| 2023 | 0.0360 | 0.0759 | 0.2540 | 0.535 | 15 | 37/37 | 05.10: 46 |
+| 2024 | 0.0439 | 0.0687 | 0.2492 | 0.561 | 12 | 37/37 | 05.10: 18, 05.11: 26 |
+| 2025 | 0.0554 | 0.0843 | 0.2426 | 0.480 | 23 | 37/37 | 05.11: 63 |
+
+`zaamin`: B02 0.0340-0.0554; largest year-to-year change +0.0115 (into 2025); change of baseline across 04.00 between consecutive years: none (all years are 04.00 or later), so no offset step can appear inside the series; at the other baseline changes: into 2022 B02 -0.0022, NDVI +0.050, into 2024 B02 +0.0079, NDVI +0.026, into 2025 B02 +0.0115, NDVI -0.081.
+
+`bostanlyk` (stable forest 17249 ha):
+
+| Year | B02 | B04 | B08 | NDVI | Median clear obs. | Tiles | L2A scenes by baseline |
+|---|---|---|---|---|---|---|---|
+| 2018 | 0.0351 | 0.0650 | 0.2969 | 0.633 | 18 | 79/79 | 05.00: 91 |
+| 2019 | 0.0335 | 0.0613 | 0.3043 | 0.659 | 14 | 79/79 | 05.00: 90 |
+| 2020 | 0.0321 | 0.0568 | 0.2974 | 0.671 | 15 | 79/79 | 05.00: 76 |
+| 2021 | 0.0413 | 0.0672 | 0.3170 | 0.643 | 14 | 79/79 | 05.00: 78 |
+| 2022 | 0.0373 | 0.0631 | 0.3022 | 0.650 | 12 | 79/79 | 05.10: 75 |
+| 2023 | 0.0410 | 0.0672 | 0.3050 | 0.633 | 12 | 79/79 | 05.10: 82 |
+| 2024 | 0.0347 | 0.0565 | 0.3090 | 0.686 | 12 | 79/79 | 05.10: 28, 05.11: 46 |
+| 2025 | 0.0477 | 0.0740 | 0.3042 | 0.600 | 16 | 79/79 | 05.11: 106 |
+
+`bostanlyk`: B02 0.0321-0.0477; largest year-to-year change +0.0130 (into 2025); change of baseline across 04.00 between consecutive years: none (all years are 04.00 or later), so no offset step can appear inside the series; at the other baseline changes: into 2022 B02 -0.0040, NDVI +0.007, into 2024 B02 -0.0063, NDVI +0.053, into 2025 B02 +0.0130, NDVI -0.086.
+
+`uz_control_ugam` (stable forest 711 ha):
+
+| Year | B02 | B04 | B08 | NDVI | Median clear obs. | Tiles | L2A scenes by baseline |
+|---|---|---|---|---|---|---|---|
+| 2018 | 0.0368 | 0.0627 | 0.2785 | 0.628 | 23 | 1/1 | 05.00: 24 |
+| 2019 | 0.0378 | 0.0652 | 0.2776 | 0.614 | 23 | 1/1 | 05.00: 25 |
+| 2020 | 0.0359 | 0.0592 | 0.2800 | 0.648 | 18 | 1/1 | 05.00: 24 |
+| 2021 | 0.0432 | 0.0662 | 0.2746 | 0.607 | 19 | 1/1 | 05.00: 23 |
+| 2022 | 0.0359 | 0.0572 | 0.2928 | 0.669 | 20 | 1/1 | 05.10: 21 |
+| 2023 | 0.0419 | 0.0630 | 0.2990 | 0.651 | 21 | 1/1 | 05.10: 23 |
+| 2024 | 0.0363 | 0.0586 | 0.2959 | 0.665 | 19 | 1/1 | 05.10: 9, 05.11: 15 |
+| 2025 | 0.0473 | 0.0680 | 0.2920 | 0.621 | 26 | 1/1 | 05.11: 30 |
+
+`uz_control_ugam`: B02 0.0359-0.0473; largest year-to-year change +0.0110 (into 2025); change of baseline across 04.00 between consecutive years: none (all years are 04.00 or later), so no offset step can appear inside the series; at the other baseline changes: into 2022 B02 -0.0073, NDVI +0.061, into 2024 B02 -0.0056, NDVI +0.014, into 2025 B02 +0.0110, NDVI -0.044.
+
+Conclusion: B02 over stable forest stays below 0.1 in every year and area, so the BOA offset is removed in every year (an un-removed offset would put every year at about 0.14). Year-to-year changes reach 0.0130 in B02; reflectances are not rescaled because the cause (haze or dust, drought, sun and view geometry, processing baseline) was not identified. They shift the dNDVI of whole annual pairs; the background normalisation (next section) subtracts that shift per pair.
+
+### Background normalisation of dNDVI (stage 4, pre-declared)
+
+Rule (`config.C4_DNDVI_NORMALISE`, committed before any run with it; motivated by the region-wide drop of stable-forest NDVI in 2021 and 2025, not by labels): per pair, the median dNDVI of stable forest (filtered forest mask, domain, NDVI valid in both years, minus the pixels the threshold flags on the raw dNDVI) is subtracted; the threshold (-0.2) and minimum patch (0.5 ha) are unchanged. Raw = the same run with `--raw-dndvi`. Hansen with +-1 year: the exact window of each pair (Hansen years Y-1..Y for July-August Y-1 vs Y) already spans our summer-to-summer year; the +-1 year window Y-2..Y+1 (clamped to Hansen's last year, 2025) also accepts Hansen dating a clearing one year early or late. It counts Hansen loss of Y-2, before the July-August Y-1 composite, which the pair cannot see: precision can only rise with the wider window and recall may fall, so it is a lenient reading, not a better score.
+
+`zaamin`:
+
+| Year | Background dNDVI subtracted | Raw: ha (polygons) | Normalised: ha (polygons) |
+|---|---|---|---|
+| 2021 | -0.0697 | 37.96 (35) | 2.01 (1) |
+| 2022 | 0.0274 | 1.22 (2) | 2.53 (8) |
+| 2023 | -0.0168 | 0.74 (1) | 0.00 (0) |
+| 2024 | 0.0315 | 0.85 (1) | 1.61 (2) |
+| 2025 | -0.0833 | 6.57 (14) | 0.00 (0) |
+| undated |  | 4.40 (42) | 5.59 (11) |
+| all |  | 51.74 (95) | 11.74 (22) |
+
+Share of all mapped loss in 2021 + 2025: raw 0.86, normalised 0.17.
+
+Hansen per pair, P/R/F1 raw -> normalised (each on its own filtered forest mask):
+
+| Pair | Hansen loss, ha (exact / +-1 year) | Exact strict | Exact 30 m | +-1 year strict | +-1 year 30 m |
+|---|---|---|---|---|---|
+| 2018_2019 | 0.0 / 0.0 | n/a/n/a/n/a -> n/a/n/a/n/a | n/a/n/a/n/a -> n/a/n/a/n/a | n/a/n/a/n/a -> n/a/n/a/n/a | n/a/n/a/n/a -> n/a/n/a/n/a |
+| 2019_2020 | 0.0 / 0.0 | n/a/n/a/n/a -> n/a/n/a/n/a | n/a/n/a/n/a -> n/a/n/a/n/a | n/a/n/a/n/a -> n/a/n/a/n/a | n/a/n/a/n/a -> n/a/n/a/n/a |
+| 2020_2021 | 0.0 / 5.74 | 0.00/n/a/0.00 -> 0.00/n/a/0.00 | 0.00/n/a/0.00 -> 0.00/n/a/0.00 | 0.10/0.64/0.17 -> 0.82/0.29/0.43 | 0.13/0.79/0.23 -> 0.99/0.53/0.69 |
+| 2021_2022 | 5.59 / 5.59 | 0.82/0.23/0.36 -> 0.67/0.37/0.48 | 1.00/0.42/0.59 -> 0.81/0.64/0.72 | 0.82/0.23/0.36 -> 0.67/0.37/0.48 | 1.00/0.42/0.59 -> 0.81/0.64/0.72 |
+| 2022_2023 | 5.59 / 5.59 | 0.00/0.00/0.00 -> n/a/0.00/0.00 | 0.00/0.00/0.00 -> n/a/0.00/0.00 | 0.00/0.00/0.00 -> n/a/0.00/0.00 | 0.00/0.00/0.00 -> n/a/0.00/0.00 |
+| 2023_2024 | 0.0 / 5.59 | 0.00/n/a/0.00 -> 0.00/n/a/0.00 | 0.00/n/a/0.00 -> 0.00/n/a/0.00 | 0.00/0.00/0.00 -> 0.00/0.00/0.00 | 0.00/0.00/0.00 -> 0.00/0.00/0.00 |
+| 2024_2025 | 0.0 / 0.0 | 0.00/n/a/0.00 -> n/a/n/a/n/a | 0.00/n/a/0.00 -> n/a/n/a/n/a | 0.00/n/a/0.00 -> n/a/n/a/n/a | 0.00/n/a/0.00 -> n/a/n/a/n/a |
+| 2018_2025 | 5.74 / 5.74 | 0.26/0.63/0.37 -> 0.23/0.28/0.25 | 0.40/0.91/0.56 -> 0.37/0.49/0.42 | 0.26/0.63/0.37 -> 0.23/0.28/0.25 | 0.40/0.91/0.56 -> 0.37/0.49/0.42 |
+
+`bostanlyk`:
+
+| Year | Background dNDVI subtracted | Raw: ha (polygons) | Normalised: ha (polygons) |
+|---|---|---|---|
+| 2019 | 0.0144 | 1.99 (3) | 2.60 (3) |
+| 2020 | 0.0269 | 0.63 (1) | 3.05 (4) |
+| 2021 | -0.0323 | 21.59 (18) | 17.21 (15) |
+| 2022 | 0.0105 | 22.14 (20) | 24.00 (30) |
+| 2023 | -0.0205 | 38.69 (16) | 35.17 (10) |
+| 2024 | 0.0547 | 27.30 (18) | 36.41 (26) |
+| 2025 | -0.0639 | 219.32 (203) | 22.56 (34) |
+| undated |  | 51.86 (292) | 47.14 (272) |
+| all |  | 383.52 (571) | 188.14 (394) |
+
+Share of all mapped loss in 2021 + 2025: raw 0.63, normalised 0.21.
+
+Hansen per pair, P/R/F1 raw -> normalised (each on its own filtered forest mask):
+
+| Pair | Hansen loss, ha (exact / +-1 year) | Exact strict | Exact 30 m | +-1 year strict | +-1 year 30 m |
+|---|---|---|---|---|---|
+| 2018_2019 | 0.75 / 0.77 | 0.00/0.00/0.00 -> 0.00/0.00/0.00 | 0.00/0.00/0.00 -> 0.00/0.00/0.00 | 0.00/0.00/0.00 -> 0.00/0.00/0.00 | 0.00/0.00/0.00 -> 0.00/0.00/0.00 |
+| 2019_2020 | 0.76 / 0.76 | 0.00/0.00/0.00 -> 0.00/0.00/0.00 | 0.00/0.00/0.00 -> 0.00/0.00/0.00 | 0.00/0.00/0.00 -> 0.00/0.00/0.00 | 0.00/0.00/0.00 -> 0.00/0.00/0.00 |
+| 2020_2021 | 0.01 / 0.76 | 0.00/0.00/0.00 -> 0.00/0.00/0.00 | 0.00/0.00/0.00 -> 0.00/0.00/0.00 | 0.00/0.00/0.00 -> 0.00/0.00/0.00 | 0.00/0.00/0.00 -> 0.00/0.00/0.00 |
+| 2021_2022 | 0.0 / 0.01 | 0.00/n/a/0.00 -> 0.00/n/a/0.00 | 0.00/n/a/0.00 -> 0.00/n/a/0.00 | 0.00/0.00/0.00 -> 0.00/0.00/0.00 | 0.00/0.00/0.00 -> 0.00/0.00/0.00 |
+| 2022_2023 | 0.0 / 2.72 | 0.00/n/a/0.00 -> 0.00/n/a/0.00 | 0.00/n/a/0.00 -> 0.00/n/a/0.00 | 0.00/0.00/0.00 -> 0.00/0.00/0.00 | 0.00/0.00/0.00 -> 0.00/0.00/0.00 |
+| 2023_2024 | 2.72 / 9.63 | 0.02/0.18/0.03 -> 0.01/0.20/0.03 | 0.04/0.26/0.07 -> 0.03/0.26/0.06 | 0.02/0.05/0.03 -> 0.01/0.06/0.02 | 0.04/0.07/0.05 -> 0.03/0.07/0.05 |
+| 2024_2025 | 9.63 / 9.63 | 0.01/0.13/0.01 -> 0.05/0.12/0.07 | 0.01/0.14/0.02 -> 0.09/0.14/0.11 | 0.01/0.13/0.01 -> 0.05/0.12/0.07 | 0.01/0.14/0.02 -> 0.09/0.14/0.11 |
+| 2018_2025 | 10.38 / 10.39 | 0.01/0.17/0.03 -> 0.02/0.17/0.03 | 0.03/0.19/0.05 -> 0.03/0.19/0.06 | 0.01/0.17/0.03 -> 0.02/0.17/0.03 | 0.03/0.19/0.05 -> 0.03/0.19/0.06 |
+
+`stage4_uz_control_ugam` (control AOI: no Hansen loss 2001-2025, so everything mapped is a false positive):
+
+| Year | Background dNDVI subtracted | Raw: ha (polygons) | Normalised: ha (polygons) |
+|---|---|---|---|
+| undated |  | 0.53 (1) | 0.00 (0) |
+| all |  | 0.53 (1) | 0.00 (0) |
+
+Share of all mapped loss in 2021 + 2025: raw 0.00, normalised n/a. False-positive area: raw 0.53 ha, normalised 0.00 ha.
+
+
+### Presumed cause on normalised vs raw dNDVI (deviation from the pre-declaration)
+
+The cause rules were declared on the polygon's mean dNDVI before stage 4. With the background normalisation the published causes apply the unchanged logging rule (mean dNDVI <= -0.3, `pipeline/cause.py`) to the mean dNDVI_rel, the quantity the detection uses. That was not stated before the runs: the adversarial review found it, and it was then declared in `pipeline/config.py` without changing any value. Below, the cause of every published polygon (dated layer) is recomputed with the raw mean (mean dNDVI_rel + the pair's background from run.json, 4 decimals). Fire and clearing/construction do not depend on dNDVI, so only logging vs degradation can change. Given dNDVI_rel, the recomputation reproduces the published cause and confidence of every polygon (count in the last line).
+
+`zaamin`:
+
+| Presumed cause | Published (dNDVI_rel): ha (polygons) | With raw dNDVI: ha (polygons) |
+|---|---|---|
+| degradation | 0.56 (1) | 0.56 (1) |
+| fire | 9.51 (19) | 9.51 (19) |
+| logging | 1.67 (2) | 1.67 (2) |
+
+No polygon changes cause. Published cause and confidence reproduced for 22 of 22 polygons.
+
+`bostanlyk`:
+
+| Presumed cause | Published (dNDVI_rel): ha (polygons) | With raw dNDVI: ha (polygons) |
+|---|---|---|
+| degradation | 6.72 (28) | 7.61 (29) |
+| fire | 54.26 (217) | 54.26 (217) |
+| logging | 127.16 (149) | 126.27 (148) |
+
+Polygons that change: #49 (2023_2024, 0.78 ha, dNDVI_rel -0.320 / raw -0.265): logging -> degradation; #53 (2023_2024, 0.64 ha, dNDVI_rel -0.342 / raw -0.287): logging -> degradation; #115 (2020_2021, 0.53 ha, dNDVI_rel -0.283 / raw -0.315): degradation -> logging. Published cause and confidence reproduced for 394 of 394 polygons.
+
+
 ### Zaamin district
 
 Dry run (2026-12-05T10:22:06Z): domain 1428.2 km2 in 37 tiles; one year ~3594 input megapixels. Estimate for 8 years: 115.1 min, ~602.4 credits; only 2018->2025: 28.8 min, ~150.6 credits (limit 60 min; 2 jobs at once). Calibration jobs: uz_test_zaamin 117 s / 9 credits, district tile 180 s / 5 credits. The estimate extrapolates from these two jobs; backend time per input megapixel varies between jobs (here 3.42 and 0.94 s/MP of wall time), so it is a rough figure.
 Second estimate from whole-district jobs already run (bostanlyk 2018, bostanlyk 2025, zaamin 2018, zaamin 2025; the slowest one, with the start-up time from the uz_test_zaamin job): ~13.6 min and ~18.3 credits per year; all pairs 70.1 min (~146.4 credits), only 2018->2025 17.5 min (~36.6 credits). Decision uses the measured estimate: all pairs over the limit, 2018->2025 only within the limit.
 
-Run: pairs = period, min patch 0.5 ha, 3 openEO jobs incl. the dry-run calibration tile (3.7-11.6 min per job, two at a time), 35 credits; local processing of the last (re)run 2.9 min. Only the 2018->2025 pair was run (the annual series is over the time limit), so no loss is dated. Undated loss: 25.33 ha. FIRMS checked: False (FIRMS_MAP_KEY not set); roads checked: True (ok); forest units: Zaamin National Park, Zaamin State Reserve, Kusavli-Say Nature Reserve.
+Run finished 2026-12-05T15:04:34Z: stage 4 (WorldCover 2020 + 2021 union before 2021, forest-context filter, construction signal). Run: pairs = all, min patch 0.5 ha, 9 openEO jobs incl. the dry-run calibration tile (3.7-11.6 min per job, two at a time), 108 credits; local processing of the last (re)run 8.8 min. Undated loss: 5.59 ha. FIRMS checked: True (ok); roads checked: True (ok); forest units: Zaamin National Park, Zaamin State Reserve, Kusavli-Say Nature Reserve.
 
 | Year | Median B02 over tree cover | Median B08 | Mean clear obs. | Forest without clear obs. |
 |---|---|---|---|---|
-| 2018 | 0.044 | 0.280 | 20.0 | 0.0000 |
-| 2025 | 0.057 | 0.274 | 22.9 | 0.0000 |
+| 2018 | 0.045 | 0.252 | 20.5 | 0.0000 |
+| 2019 | 0.040 | 0.273 | 20.1 | 0.0000 |
+| 2020 | 0.037 | 0.263 | 13.8 | 0.0000 |
+| 2021 | 0.047 | 0.248 | 13.0 | 0.0000 |
+| 2022 | 0.044 | 0.259 | 17.6 | 0.0000 |
+| 2023 | 0.041 | 0.264 | 16.5 | 0.0000 |
+| 2024 | 0.046 | 0.258 | 14.3 | 0.0000 |
+| 2025 | 0.057 | 0.253 | 23.3 | 0.0000 |
 
-Loss by year and presumed cause, ha (polygons):
+openEO jobs behind the composites (all runs, including any dry-run calibration job):
 
-| Year | Fire | Logging | Degradation | All |
-|---|---|---|---|---|
-| undated | 3.03 (4) | 8.67 (13) | 13.63 (6) | 25.33 (23) |
-| all | 3.03 (4) | 8.67 (13) | 13.63 (6) | 25.33 (23) |
+| Composite year | openEO jobs | Job wall time, min (sum) | Credits |
+|---|---|---|---|
+| 2018 | 2 | 15.3 | 20 |
+| 2019 | 1 | 9.3 | 12 |
+| 2020 | 1 | 9.8 | 12 |
+| 2021 | 1 | 8.9 | 13 |
+| 2022 | 1 | 8.5 | 12 |
+| 2023 | 1 | 9.6 | 12 |
+| 2024 | 1 | 8.9 | 12 |
+| 2025 | 1 | 10.7 | 15 |
 
-Mandatory pair 2018-2025: fire 3.03 ha (4); logging 8.67 ha (13); degradation 13.63 ha (6); all 25.33 ha (23).
+Loss by year and presumed cause, ha (polygons); last column: change of the median NDVI of stable forest from the year before (radiometric check above), a district-wide shift that moves every pixel of the pair towards or away from the dNDVI threshold:
+
+| Year | Fire | Logging | Degradation | All | Stable-forest NDVI change |
+|---|---|---|---|---|---|
+| 2021 | 2.01 (1) | 0.00 (0) | 0.00 (0) | 2.01 (1) | -0.092 |
+| 2022 | 2.53 (8) | 0.00 (0) | 0.00 (0) | 2.53 (8) | +0.050 |
+| 2024 | 0.00 (0) | 1.05 (1) | 0.56 (1) | 1.61 (2) | +0.026 |
+| undated | 4.97 (10) | 0.62 (1) | 0.00 (0) | 5.59 (11) |  |
+| all | 9.51 (19) | 1.67 (2) | 0.56 (1) | 11.74 (22) |  |
+
+Mandatory pair 2018-2025: fire 6.19 ha (3); logging 0.62 ha (1); degradation 0.00 ha (0); all 6.81 ha (4).
+
+All mapped loss (every year, dated + undated): 11.74 ha in 22 polygons; the same run without the forest-context filter (`zaamin_nofilter`): 30.54 ha in 62 polygons.
+
+Construction signal (mean dNDBI >= 0.10 and an OSM road within 200 m): 4 of 22 polygons (4.71 ha); 2 of them are labelled logging with "clearing/construction" (no FIRMS hotspot), 2 of these with mean dNBR >= 0.27 (would be fire without the signal; NDBI and NBR both compare NIR with SWIR, so a burn near a road can look the same); unknown (NDBI rose but roads not checked, or no NDBI): 0. Polygons by presumed cause and confidence: degradation medium 1, fire high 8, fire medium 11, logging medium 2.
 
 Forest units: Kusavli-Say Nature Reserve; Zaamin National Park; Zaamin State Reserve
 
-Land-cover context (`validation.c4_context`, descriptive): 11 of 23 polygons (8.19 of 25.33 ha) have cropland or built-up on half or more of a 100 m ring around them (WorldCover 2020); by presumed cause: logging 8 (5.93 ha), fire 3 (2.26 ha). These are probably orchards, shelterbelts or trees in villages, not natural forest; the product keeps them because WorldCover maps them as tree cover.
+Land-cover context (`validation.c4_context`, descriptive): 0 of 22 polygons (0 of 11.74 ha) have cropland or built-up on half or more of a 100 m ring around them (WorldCover 2020); by presumed cause: none.
 
-Agreement with Hansen GFC-2025-v1.13 (reference, not ground truth):
+Agreement with Hansen GFC-2025-v1.13 (reference, not ground truth), each pair on its own forest mask:
 
 | Pair | Hansen years | Mask | Domain, ha | Loss in pair mask, ha | Loss Hansen, ha | Strict P | Strict R | Strict F1 | 30 m P | 30 m R | 30 m F1 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 2018_2025 | 2018-2025 | WorldCover 2020 | 13337.6 | 25.33 | 5.74 | 0.142 | 0.625 | 0.231 | 0.220 | 0.915 | 0.354 |
+| 2018_2019 | 2018-2019 | WorldCover 2020 v100 + WorldCover 2021 v200 tree cover, forest-context filter (patch >= 5 ha, > 30 m from cropland/built-up) | 16624.5 | 0.0 | 0.0 | n/a | n/a | n/a | n/a | n/a | n/a |
+| 2019_2020 | 2019-2020 | WorldCover 2020 v100 + WorldCover 2021 v200 tree cover, forest-context filter (patch >= 5 ha, > 30 m from cropland/built-up) | 16624.5 | 0.0 | 0.0 | n/a | n/a | n/a | n/a | n/a | n/a |
+| 2020_2021 | 2020-2021 | WorldCover 2020 v100 + WorldCover 2021 v200 tree cover, forest-context filter (patch >= 5 ha, > 30 m from cropland/built-up) | 16624.5 | 2.01 | 0.0 | 0.000 | n/a | 0.000 | 0.000 | n/a | 0.000 |
+| 2021_2022 | 2021-2022 | WorldCover 2021 v200 tree cover, forest-context filter (patch >= 5 ha, > 30 m from cropland/built-up) | 15874.1 | 3.09 | 5.59 | 0.670 | 0.370 | 0.477 | 0.812 | 0.639 | 0.715 |
+| 2022_2023 | 2022-2023 | WorldCover 2021 v200 tree cover, forest-context filter (patch >= 5 ha, > 30 m from cropland/built-up) | 15874.1 | 0.0 | 5.59 | n/a | 0.000 | 0.000 | n/a | 0.000 | 0.000 |
+| 2023_2024 | 2023-2024 | WorldCover 2021 v200 tree cover, forest-context filter (patch >= 5 ha, > 30 m from cropland/built-up) | 15874.1 | 1.61 | 0.0 | 0.000 | n/a | 0.000 | 0.000 | n/a | 0.000 |
+| 2024_2025 | 2024-2025 | WorldCover 2021 v200 tree cover, forest-context filter (patch >= 5 ha, > 30 m from cropland/built-up) | 15874.1 | 0.0 | 0.0 | n/a | n/a | n/a | n/a | n/a | n/a |
+| 2018_2025 | 2018-2025 | WorldCover 2020 v100 + WorldCover 2021 v200 tree cover, forest-context filter (patch >= 5 ha, > 30 m from cropland/built-up) | 16624.5 | 6.81 | 5.74 | 0.232 | 0.275 | 0.252 | 0.369 | 0.488 | 0.420 |
+
+Before / after the forest-context filter: both maps scored against the same Hansen pixels, on the domain of the run without the filter (`zaamin_nofilter`: unfiltered tree cover, decidable). Cells are before / after:
+
+| Pair | Domain, ha | Loss Hansen, ha | Mapped loss, ha | Strict P | Strict R | Strict F1 | 30 m P | 30 m R | 30 m F1 |
+|---|---|---|---|---|---|---|---|---|---|
+| 2018_2019 | 20720.1 | 0.0 | 1.28 / 0.0 | 0.000 / n/a | n/a / n/a | 0.000 / n/a | 0.000 / n/a | n/a / n/a | 0.000 / n/a |
+| 2019_2020 | 20720.1 | 0.0 | 0.0 / 0.0 | n/a / n/a | n/a / n/a | n/a / n/a | n/a / n/a | n/a / n/a | n/a / n/a |
+| 2020_2021 | 20720.1 | 0.0 | 2.01 / 2.01 | 0.000 / 0.000 | n/a / n/a | 0.000 / 0.000 | 0.000 / 0.000 | n/a / n/a | 0.000 / 0.000 |
+| 2021_2022 | 19456.9 | 5.74 | 5.71 / 3.09 | 0.403 / 0.670 | 0.401 / 0.361 | 0.402 / 0.469 | 0.557 / 0.812 | 0.648 / 0.622 | 0.599 / 0.705 |
+| 2022_2023 | 19456.9 | 5.74 | 2.97 / 0.0 | 0.000 / n/a | 0.000 / 0.000 | 0.000 / 0.000 | 0.000 / n/a | 0.000 / 0.000 | 0.000 / 0.000 |
+| 2023_2024 | 19456.9 | 0.0 | 3.22 / 1.61 | 0.000 / 0.000 | n/a / n/a | 0.000 / 0.000 | 0.000 / 0.000 | n/a / n/a | 0.000 / 0.000 |
+| 2024_2025 | 19456.9 | 0.0 | 0.0 / 0.0 | n/a / n/a | n/a / n/a | n/a / n/a | n/a / n/a | n/a / n/a | n/a / n/a |
+| 2018_2025 | 20720.1 | 5.74 | 19.58 / 6.81 | 0.090 / 0.232 | 0.308 / 0.275 | 0.140 / 0.252 | 0.140 / 0.369 | 0.533 / 0.488 | 0.222 / 0.420 |
 
 ### Bostanlyk district
 
 Dry run (2026-12-05T10:25:07Z): domain 3744.6 km2 in 79 tiles; one year ~4107 input megapixels. Estimate for 8 years: 906.8 min, ~1569.6 credits; only 2018->2025: 226.7 min, ~392.4 credits (limit 60 min; 2 jobs at once). Calibration jobs: uz_test_zaamin 117 s / 9 credits, district tile 331 s / 5 credits. The estimate extrapolates from these two jobs; backend time per input megapixel varies between jobs (here 3.42 and 3.29 s/MP of wall time), so it is a rough figure.
 Second estimate from whole-district jobs already run (bostanlyk 2018, bostanlyk 2025, zaamin 2018, zaamin 2025; the slowest one, with the start-up time from the uz_test_zaamin job): ~15.2 min and ~20.9 credits per year; all pairs 93.3 min (~167.3 credits), only 2018->2025 23.3 min (~41.8 credits). Decision uses the measured estimate: all pairs over the limit, 2018->2025 only within the limit.
 
-Run: pairs = period, min patch 0.5 ha, 3 openEO jobs incl. the dry-run calibration tile (5.7-19.8 min per job, two at a time), 54 credits; local processing of the last (re)run 4.5 min. Only the 2018->2025 pair was run (the annual series is over the time limit), so no loss is dated. Undated loss: 163.53 ha. FIRMS checked: False (FIRMS_MAP_KEY not set); roads checked: True (ok); forest units: unnamed protected area (OSM way 224008729), unnamed protected area (OSM way 224444321), Urungach, Ugam-Chatkal National Park, Ugam-Chatkal Biosphere Reserve, Besh-Aral State Nature Reserve, Sayram-Ugam State National Nature Park, Chatkal Biosphere Reserve, Kara-Buura Nature Park.
+Run finished 2026-12-05T17:04:20Z: stage 4 (WorldCover 2020 + 2021 union before 2021, forest-context filter, construction signal). Run: pairs = all, min patch 0.5 ha, 9 openEO jobs incl. the dry-run calibration tile (5.7-31.1 min per job, two at a time), 162 credits; local processing of the last (re)run 22.5 min. Undated loss: 47.14 ha. FIRMS checked: True (ok); roads checked: True (ok); forest units: unnamed protected area (OSM way 224008729), unnamed protected area (OSM way 224444321), Urungach, Ugam-Chatkal National Park, Ugam-Chatkal Biosphere Reserve, Besh-Aral State Nature Reserve, Sayram-Ugam State National Nature Park, Chatkal Biosphere Reserve, Kara-Buura Nature Park.
 
 | Year | Median B02 over tree cover | Median B08 | Mean clear obs. | Forest without clear obs. |
 |---|---|---|---|---|
-| 2018 | 0.044 | 0.299 | 18.4 | 0.0000 |
-| 2025 | 0.058 | 0.298 | 21.6 | 0.0000 |
+| 2018 | 0.040 | 0.301 | 19.0 | 0.0000 |
+| 2019 | 0.038 | 0.310 | 19.9 | 0.0000 |
+| 2020 | 0.037 | 0.299 | 15.5 | 0.0000 |
+| 2021 | 0.047 | 0.318 | 15.6 | 0.0000 |
+| 2022 | 0.043 | 0.305 | 16.5 | 0.0000 |
+| 2023 | 0.046 | 0.308 | 17.3 | 0.0000 |
+| 2024 | 0.038 | 0.314 | 15.3 | 0.0000 |
+| 2025 | 0.053 | 0.305 | 22.4 | 0.0000 |
 
-Loss by year and presumed cause, ha (polygons):
+openEO jobs behind the composites (all runs, including any dry-run calibration job):
 
-| Year | Fire | Logging | Degradation | All |
-|---|---|---|---|---|
-| undated | 75.35 (53) | 68.34 (58) | 19.84 (15) | 163.53 (126) |
-| all | 75.35 (53) | 68.34 (58) | 19.84 (15) | 163.53 (126) |
+| Composite year | openEO jobs | Job wall time, min (sum) | Credits |
+|---|---|---|---|
+| 2018 | 2 | 25.5 | 32 |
+| 2019 | 1 | 31.1 | 18 |
+| 2020 | 1 | 14.5 | 18 |
+| 2021 | 1 | 29.8 | 19 |
+| 2022 | 1 | 12.8 | 15 |
+| 2023 | 1 | 14.7 | 20 |
+| 2024 | 1 | 14.0 | 18 |
+| 2025 | 1 | 17.4 | 22 |
 
-Mandatory pair 2018-2025: fire 75.35 ha (53); logging 68.34 ha (58); degradation 19.84 ha (15); all 163.53 ha (126).
+Loss by year and presumed cause, ha (polygons); last column: change of the median NDVI of stable forest from the year before (radiometric check above), a district-wide shift that moves every pixel of the pair towards or away from the dNDVI threshold:
+
+| Year | Fire | Logging | Degradation | All | Stable-forest NDVI change |
+|---|---|---|---|---|---|
+| 2019 | 0.00 (0) | 2.60 (3) | 0.00 (0) | 2.60 (3) | +0.026 |
+| 2020 | 0.93 (1) | 0.95 (1) | 1.17 (2) | 3.05 (4) | +0.013 |
+| 2021 | 2.58 (2) | 14.10 (12) | 0.53 (1) | 17.21 (15) | -0.029 |
+| 2022 | 11.82 (18) | 12.11 (11) | 0.07 (1) | 24.00 (30) | +0.007 |
+| 2023 | 0.00 (0) | 35.17 (10) | 0.00 (0) | 35.17 (10) | -0.017 |
+| 2024 | 11.13 (6) | 24.77 (19) | 0.51 (1) | 36.41 (26) | +0.053 |
+| 2025 | 6.45 (16) | 12.49 (13) | 3.62 (5) | 22.56 (34) | -0.086 |
+| undated | 21.35 (174) | 24.97 (80) | 0.82 (18) | 47.14 (272) |  |
+| all | 54.26 (217) | 127.16 (149) | 6.72 (28) | 188.14 (394) |  |
+
+Mandatory pair 2018-2025: fire 70.46 ha (42); logging 41.39 ha (38); degradation 3.38 ha (2); all 115.23 ha (82).
+
+All mapped loss (every year, dated + undated): 188.14 ha in 394 polygons; the same run without the forest-context filter (`bostanlyk_nofilter`): 377.02 ha in 866 polygons.
+
+Construction signal (mean dNDBI >= 0.10 and an OSM road within 200 m): 290 of 394 polygons (168.27 ha); 139 of them are labelled logging with "clearing/construction" (no FIRMS hotspot), 58 of these with mean dNBR >= 0.27 (would be fire without the signal; NDBI and NBR both compare NIR with SWIR, so a burn near a road can look the same); unknown (NDBI rose but roads not checked, or no NDBI): 0. Polygons by presumed cause and confidence: degradation low 2, degradation medium 26, fire high 93, fire low 14, fire medium 110, logging high 2, logging medium 147.
 
 Forest units: Besh-Aral State Nature Reserve; Chatkal Biosphere Reserve; Kara-Buura Nature Park; Sayram-Ugam State National Nature Park; Ugam-Chatkal Biosphere Reserve; Ugam-Chatkal National Park; Urungach; unnamed protected area (OSM way 224008729); unnamed protected area (OSM way 224444321)
 
-Land-cover context (`validation.c4_context`, descriptive): 18 of 126 polygons (17.21 of 163.53 ha) have cropland or built-up on half or more of a 100 m ring around them (WorldCover 2020); by presumed cause: fire 10 (11.43 ha), logging 7 (5.27 ha), degradation 1 (0.51 ha). These are probably orchards, shelterbelts or trees in villages, not natural forest; the product keeps them because WorldCover maps them as tree cover.
+Land-cover context (`validation.c4_context`, descriptive): 3 of 394 polygons (0.87 of 188.14 ha) have cropland or built-up on half or more of a 100 m ring around them (WorldCover 2020); by presumed cause: fire 2 (0.04 ha), logging 1 (0.83 ha). These are probably orchards, shelterbelts or trees in villages, not natural forest, that the forest-context filter did not remove (the ring is wider than its 30 m).
 
-Agreement with Hansen GFC-2025-v1.13 (reference, not ground truth):
+Agreement with Hansen GFC-2025-v1.13 (reference, not ground truth), each pair on its own forest mask:
 
 | Pair | Hansen years | Mask | Domain, ha | Loss in pair mask, ha | Loss Hansen, ha | Strict P | Strict R | Strict F1 | 30 m P | 30 m R | 30 m F1 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 2018_2025 | 2018-2025 | WorldCover 2020 | 22772.5 | 163.53 | 7.84 | 0.011 | 0.231 | 0.021 | 0.025 | 0.258 | 0.045 |
+| 2018_2019 | 2018-2019 | WorldCover 2020 v100 + WorldCover 2021 v200 tree cover, forest-context filter (patch >= 5 ha, > 30 m from cropland/built-up) | 26806.6 | 2.6 | 0.75 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| 2019_2020 | 2019-2020 | WorldCover 2020 v100 + WorldCover 2021 v200 tree cover, forest-context filter (patch >= 5 ha, > 30 m from cropland/built-up) | 26806.6 | 3.05 | 0.76 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| 2020_2021 | 2020-2021 | WorldCover 2020 v100 + WorldCover 2021 v200 tree cover, forest-context filter (patch >= 5 ha, > 30 m from cropland/built-up) | 26806.6 | 17.21 | 0.01 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| 2021_2022 | 2021-2022 | WorldCover 2021 v200 tree cover, forest-context filter (patch >= 5 ha, > 30 m from cropland/built-up) | 26688.7 | 25.17 | 0.0 | 0.000 | n/a | 0.000 | 0.000 | n/a | 0.000 |
+| 2022_2023 | 2022-2023 | WorldCover 2021 v200 tree cover, forest-context filter (patch >= 5 ha, > 30 m from cropland/built-up) | 26688.7 | 35.54 | 0.0 | 0.000 | n/a | 0.000 | 0.000 | n/a | 0.000 |
+| 2023_2024 | 2023-2024 | WorldCover 2021 v200 tree cover, forest-context filter (patch >= 5 ha, > 30 m from cropland/built-up) | 26688.7 | 38.16 | 2.72 | 0.014 | 0.202 | 0.027 | 0.034 | 0.257 | 0.059 |
+| 2024_2025 | 2024-2025 | WorldCover 2021 v200 tree cover, forest-context filter (patch >= 5 ha, > 30 m from cropland/built-up) | 26688.7 | 24.65 | 9.63 | 0.049 | 0.125 | 0.070 | 0.087 | 0.137 | 0.106 |
+| 2018_2025 | 2018-2025 | WorldCover 2020 v100 + WorldCover 2021 v200 tree cover, forest-context filter (patch >= 5 ha, > 30 m from cropland/built-up) | 26806.6 | 115.23 | 10.38 | 0.015 | 0.171 | 0.028 | 0.034 | 0.195 | 0.058 |
+
+Before / after the forest-context filter: both maps scored against the same Hansen pixels, on the domain of the run without the filter (`bostanlyk_nofilter`: unfiltered tree cover, decidable). Cells are before / after:
+
+| Pair | Domain, ha | Loss Hansen, ha | Mapped loss, ha | Strict P | Strict R | Strict F1 | 30 m P | 30 m R | 30 m F1 |
+|---|---|---|---|---|---|---|---|---|---|
+| 2018_2019 | 39568.2 | 1.12 | 4.64 / 2.6 | 0.035 / 0.000 | 0.143 / 0.000 | 0.056 / 0.000 | 0.078 / 0.000 | 0.205 / 0.000 | 0.113 / 0.000 |
+| 2019_2020 | 39568.2 | 1.13 | 7.36 / 3.05 | 0.000 / 0.000 | 0.000 / 0.000 | 0.000 / 0.000 | 0.000 / 0.000 | 0.000 / 0.000 | 0.000 / 0.000 |
+| 2020_2021 | 39568.2 | 0.01 | 43.22 / 17.21 | 0.000 / 0.000 | 0.000 / 0.000 | 0.000 / 0.000 | 0.000 / 0.000 | 0.000 / 0.000 | 0.000 / 0.000 |
+| 2021_2022 | 38449.1 | 0.0 | 48.31 / 25.17 | 0.000 / 0.000 | n/a / n/a | 0.000 / 0.000 | 0.000 / 0.000 | n/a / n/a | 0.000 / 0.000 |
+| 2022_2023 | 38449.1 | 0.0 | 48.71 / 35.54 | 0.000 / 0.000 | n/a / n/a | 0.000 / 0.000 | 0.000 / 0.000 | n/a / n/a | 0.000 / 0.000 |
+| 2023_2024 | 38449.1 | 2.74 | 58.59 / 38.16 | 0.010 / 0.014 | 0.212 / 0.201 | 0.019 / 0.027 | 0.025 / 0.034 | 0.263 / 0.263 | 0.045 / 0.060 |
+| 2024_2025 | 38449.1 | 9.68 | 70.96 / 24.65 | 0.017 / 0.049 | 0.123 / 0.124 | 0.029 / 0.070 | 0.029 / 0.087 | 0.136 / 0.136 | 0.048 / 0.106 |
+| 2018_2025 | 39568.2 | 10.81 | 241.12 / 115.23 | 0.007 / 0.015 | 0.163 / 0.164 | 0.014 / 0.028 | 0.016 / 0.034 | 0.189 / 0.189 | 0.030 / 0.058 |
 
 ### Manual validation
 
 `uz_test_zaamin`, 2021-06-01/2021-08-31 vs 2022-06-01/2022-08-31 (**June-August** composites: the sheet was made for the stage 1/2 run, not for the July-August Challenge 4 maps, and its labels are not re-scored against them). Numbers as produced by `validation.reference_points` in the review-fix session (file `reference_uz_test_zaamin.json`, 2026-12-05 06:26 UTC), not recomputed: 98 points used (2 unsure); threshold precision 1.000 [0.926, 1.000], recall 1.000 [0.185, 1.000], F1 1.000 [1.000, 1.000] (95 % intervals; precision is the headline, recall is poorly constrained; second interpreter and adjudicator: Claude, see Level 1 above). This is an AOI of 16 km2 inside the Zaamin district, not the district.
 
-Bostanlyk: a new sheet `c4_bostanlyk_2018_2025` from the Bostanlyk district run (points spread over the whole forest domain): 60 points, strata {'predicted_loss': 30, 'predicted_no_loss': 30}, pair 2018-07-01/2018-08-31 vs 2025-07-01/2025-08-31, July-August composites, min patch 0.5 ha, pair chosen as given (2018_2025; the run holds 1 pair(s)). **Not labelled yet**; no Bostanlyk precision or recall exists. Open the HTML sheet, label, Export CSV, then run `python -m validation.reference_points`.
+Bostanlyk: a new sheet `c4_bostanlyk_2023_2024` from the Bostanlyk district run (points spread over the whole forest domain): 60 points, strata {'predicted_loss': 30, 'predicted_no_loss': 30}, pair 2023-07-01/2023-08-31 vs 2024-07-01/2024-08-31, July-August composites, min patch 0.5 ha, pair chosen as annual pair with the largest mapped loss area (own map, no reference data used). **Not labelled yet**; no Bostanlyk precision or recall exists. Open the HTML sheet, label, Export CSV, then run `python -m validation.reference_points`. Sheets made from earlier predictions are kept, unlabelled, in `data/label_sheets/_superseded/` (c4_bostanlyk_2018_2025, c4_uz_demo_bostanliq_2020_2021); do not label them.
 
 ### Archa under-detection check (Dynamic World vs WorldCover 2020)
 
@@ -445,25 +712,50 @@ Dynamic World (most frequent label of July-August 2018 = trees) maps substantial
 ### Limitations (Challenge 4)
 
 - **Presumed cause without field data.** Fire / logging / degradation come from fixed rules on dNBR, dNDVI, shape,
-  roads and fire hotspots, written before the results and never checked on the ground or tuned.
-- **Fire hotspots not checked** in these runs (no `FIRMS_MAP_KEY`): fire relies on dNBR alone, so small or
-  low-severity fires are likely labelled degradation or logging.
+  roads and fire hotspots, written before the results and never checked on the ground or tuned. One deviation:
+  in stage 4 the logging rule reads the background-normalised dNDVI, which was declared only after the runs (see
+  "Presumed cause on normalised vs raw dNDVI" for its effect).
+- **Fire hotspots not checked** when `FIRMS_MAP_KEY` is not set (see "FIRMS checked" per district): in stage-4
+  runs a fire label without a hotspot has confidence low at most, and clearing/construction without FIRMS is low;
+  small or low-severity fires are likely labelled degradation or logging.
+- **A hotspot is near in space and long in time.** When FIRMS is checked, one MODIS / VIIRS hotspot within 1 km of
+  the polygon at any time from 1 July of the first year to 31 August of the second (about 14 months; for undated
+  polygons, found only in the 2018->2025 pair, the whole seven years) makes it fire.
+  A field or stubble burn next to the forest in that window is enough, so some fire labels may be clearings or
+  die-off near a burn; the hotspot dates were not compared with the loss.
 - **Tree cover outside forest.** WorldCover "tree cover" includes orchards, shelterbelts and trees in villages in
-  the irrigated plains; loss there is mapped like forest loss (see the land-cover context per district).
-- **What the largest polygons are (runs of 2026-12-05).** A look at the RGB layers (40 m) around the five largest
+  the irrigated plains. The stage-4 forest-context filter (patch >= 5 ha, more than 30 m from cropland / built-up) removes
+  most of it, but large orchards and tree belts away from mapped cropland stay, and WorldCover cropland errors
+  inside forest punch holes into the mask (see the land-cover context per district).
+- **The filter also removes real forest.** Forest edges within 30 m of cropland or built-up, and stands smaller than
+  5 ha, are no longer searched: clearing that starts at a field edge or in a small stand is missed. Because the
+  farm classes of both WorldCover years are used, forest that WorldCover 2021 already maps as fields or buildings
+  (conversion in 2020-2021, or an algorithm difference) is removed from the 2018-2021 pairs too (see the mask
+  section). The values were fixed before the runs and not tuned; Hansen recall before / after the filter shows
+  what it costs.
+- **Construction signal and burns.** NDBI = (B11 - B08) / (B11 + B08) is the negative of NDMI and, like NBR, compares
+  near and short-wave infrared, so a burn also raises NDBI. Without FIRMS, a burn within 200 m of any OSM highway
+  (tracks and paths included) becomes "clearing/construction" (confidence low); the district sections count how
+  many such polygons have a burn-level dNBR.
+- **What the largest polygons were (stage-3 runs of 2026-12-05, before the filter).** A look at the RGB layers (40 m) around the five largest
   polygons of each district, not a validation sample and not counted anywhere: in Bostanlyk two are tree rows in
   a river valley next to fields, two are inside towns and one is a site with new buildings in the mountains; in
   Zaamin three are on dark (shaded) mountain slopes in the national park (labelled degradation, low confidence;
   real thinning, drought or illumination cannot be told apart at this scale) and two are trees in villages. Most
   mapped loss is therefore tree loss, but much of it is not loss of forest stands, and the agreement with Hansen
   (trees > 5 m) is low, especially in Bostanlyk.
-- **Fire rule and construction.** dNBR rises whenever vegetation gives way to bare soil or buildings, so trees
-  replaced by construction can be labelled fire (three of the five largest Bostanlyk polygons). The rule was fixed
-  before the runs and is not changed here; FIRMS hotspots would help to confirm real fires.
-- **Brighter 2025 composite.** Median B02 over tree cover is higher in 2025 than in 2018 in every area run (see the
-  plausibility tables; about +0.01). Whether this is atmosphere (dust, haze) or processing (2018 = Collection 1
-  reprocessing, 2025 = current processing) was not determined; it can push dark forest pixels over the dNDVI
-  threshold in the 2018->2025 pair.
+- **Fire rule and construction.** dNBR rises whenever vegetation gives way to bare soil or buildings, so in stage
+  3 trees replaced by construction were labelled fire (three of the five largest Bostanlyk polygons). Stage 4 adds
+  the construction signal (NDBI up by >= 0.10 and a road within 200 m -> logging, "clearing/construction"), fixed
+  before the runs. It misses construction far from mapped OSM roads and can call a burned slope next to a road
+  clearing when FIRMS is not available.
+- **Year-to-year shifts of the whole composite.** Median B02 and NDVI of stable forest change from year to year
+  (radiometric tables; NDVI column of the year tables), and the BOA offset is not the cause (see the conclusion
+  there); haze or dust, drought, sun and view geometry and the number of clear observations were not separated.
+  Reflectances are not rescaled; instead the per-pair background normalisation subtracts the median dNDVI of stable
+  forest (section above; compare raw and normalised). It removes one number per pair for the whole area: shifts that
+  differ between elevations, slopes or forest types stay, and a real decline of the whole forest (for example a
+  drought die-off everywhere) is removed as well. dNBR and dNDBI (cause rules) are not normalised.
 - **Archa (open juniper) under-detection.** Loss is only searched inside WorldCover tree cover; global masks miss
   much open juniper woodland (see the check above), so loss there is missed.
 - **Terrain shadows** on steep north-facing slopes are not corrected (no DEM illumination mask); different sun
@@ -471,8 +763,8 @@ Dynamic World (most frequent label of July-August 2018 = trees) maps substantial
 - **2018 data**: Sentinel-2 L2A Collection 1 (processing baseline 05.00) from CDSE, no fallback was needed.
 - **Hansen is an imperfect reference**: 30 m, trees taller than 5 m, annual, partly missing open woodland; agreement
   with it is not accuracy, and Hansen maps little loss here, so its precision / recall are unstable.
-- **Mask switch at 2021.** Pairs before 2021 use WorldCover 2020, later ones 2021; the 2021 map holds more tree
-  cover (different algorithm), so later pairs search a larger area.
+- **Mask switch at 2021.** Pairs before 2021 use the union of WorldCover 2020 and 2021, later ones 2021 alone; the
+  two masks differ in area (mask table above), so loss per year is not on a constant area.
 - **Backend composites.** The per-scene offset checks of `pipeline.run` cannot run; only the plausibility of
   each yearly composite over tree cover is checked.
 - **No month.** One composite per year dates loss to a year (between two summers), not a month.
