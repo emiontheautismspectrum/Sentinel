@@ -1,0 +1,706 @@
+openapi: 3.0.3
+info:
+  title: UzSpace API
+  version: 1.0.0
+  description: >
+    Forest-loss detection platform (Sentinel-2). The Go API stores areas of interest, queues analyses
+    for the ML worker through Redis and serves results from PostgreSQL/PostGIS.
+    Behind Nginx every path is under `/api`; map layers are served as static files under `/layers/`.
+
+    **Authentication.** If the server runs with `API_TOKEN`, every request except `GET /health` needs
+    `Authorization: Bearer <token>`; otherwise 401 `unauthorized`. Without `API_TOKEN` the API is open.
+    Map layers under `/layers/` are public static files.
+
+    **Lists.** `GET /aois`, `/analyses`, `/monitors`, `/alerts` accept `limit` (1-200, default 50) and
+    `offset`; the body is an array and the total number of matching rows is in the `X-Total-Count` header.
+servers:
+  - url: /api
+
+security:
+  - bearerAuth: []
+
+paths:
+  /health:
+    get:
+      summary: Liveness of PostgreSQL and Redis
+      operationId: getHealth
+      security: []
+      responses:
+        "200": { description: Both reachable, content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } } }
+        "503": { description: At least one is down, content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } } }
+
+  /aois:
+    get:
+      summary: List areas of interest (newest first)
+      operationId: listAois
+      parameters: [{ $ref: "#/components/parameters/Limit" }, { $ref: "#/components/parameters/Offset" }]
+      responses:
+        "200": { description: OK, headers: { X-Total-Count: { $ref: "#/components/headers/TotalCount" } }, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Aoi" } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Save an area of interest
+      operationId: createAoi
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateAoi" } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/IdResponse" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /aois/{id}:
+    get:
+      summary: One area of interest
+      operationId: getAoi
+      parameters: [{ $ref: "#/components/parameters/UuidId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Aoi" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: Rename an area of interest
+      operationId: renameAoi
+      parameters: [{ $ref: "#/components/parameters/UuidId" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string, minLength: 1 } } } } }
+      responses:
+        "200": { description: Updated area, content: { application/json: { schema: { $ref: "#/components/schemas/Aoi" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Delete an area with its monitors, analyses, results and map layers
+      description: Refused with 409 `aoi_busy` while an analysis of the area is queued or running (cancel it first).
+      operationId: deleteAoi
+      parameters: [{ $ref: "#/components/parameters/UuidId" }]
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /aois/{id}/analyses/latest:
+    get:
+      summary: Result of the most recent finished analysis of the area
+      description: 404 `no_analysis` if the area has none yet, 404 `aoi_not_found` if the area does not exist.
+      operationId: getLatestAnalysis
+      parameters: [{ $ref: "#/components/parameters/UuidId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AnalysisResult" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /aois/{id}/timeseries:
+    get:
+      summary: NDVI of the area by date
+      description: Empty until the ML pipeline writes `ndvi_timeseries` (not produced yet).
+      operationId: getAoiTimeseries
+      parameters: [{ $ref: "#/components/parameters/UuidId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/NdviPoint" } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /analyses:
+    get:
+      summary: History of analyses (newest first)
+      operationId: listAnalyses
+      parameters:
+        - { name: aoi_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [queued, running, done, failed, cancelled] } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+      responses:
+        "200": { description: OK, headers: { X-Total-Count: { $ref: "#/components/headers/TotalCount" } }, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/JobSummary" } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Start an analysis (or return a finished identical one)
+      description: >
+        Same area, periods, source and model as a finished analysis returns it immediately (200).
+        Otherwise a job is queued (202). A real Copernicus analysis takes about 10-25 minutes.
+      operationId: createAnalysis
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateAnalysis" } } }
+      responses:
+        "200": { description: Cached finished result, content: { application/json: { schema: { $ref: "#/components/schemas/AnalysisResult" } } } }
+        "202": { description: Queued, content: { application/json: { schema: { $ref: "#/components/schemas/JobResponse" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /analyses/{id}:
+    get:
+      summary: Status of an analysis
+      operationId: getAnalysis
+      parameters: [{ $ref: "#/components/parameters/UuidId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/JobStatus" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /analyses/{id}/cancel:
+    post:
+      summary: Cancel an analysis
+      description: >
+        A queued analysis becomes `cancelled` at once. A running one gets `cancel_requested` and the worker
+        stops at the next pipeline step (it cannot interrupt a running Copernicus download), so the status
+        stays `running` for a while and then becomes `cancelled`. Finished analyses give 409 `already_finished`.
+      operationId: cancelAnalysis
+      parameters: [{ $ref: "#/components/parameters/UuidId" }]
+      responses:
+        "202": { description: Cancellation accepted, content: { application/json: { schema: { $ref: "#/components/schemas/CancelResponse" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /analyses/{id}/result:
+    get:
+      summary: Result of a finished analysis
+      operationId: getAnalysisResult
+      parameters: [{ $ref: "#/components/parameters/UuidId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AnalysisResult" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: Not finished yet (`not_ready`), content: { application/json: { schema: { $ref: "#/components/schemas/ErrorBody" } } } }
+
+  /monitors:
+    get:
+      summary: Monitors with their latest analysis
+      operationId: listMonitors
+      parameters: [{ $ref: "#/components/parameters/Limit" }, { $ref: "#/components/parameters/Offset" }]
+      responses:
+        "200": { description: OK, headers: { X-Total-Count: { $ref: "#/components/headers/TotalCount" } }, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Monitor" } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Enable periodic monitoring of an area
+      description: >
+        The scheduler analyses the last max(interval_days, 30) days against the same days one year
+        earlier every `interval_days`. An alert is created when the loss exceeds the threshold.
+      operationId: createMonitor
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateMonitor" } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/IdResponse" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /monitors/{id}:
+    get:
+      summary: One monitor with its latest analysis
+      operationId: getMonitor
+      parameters: [{ $ref: "#/components/parameters/UuidId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Monitor" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: Switch a monitor on/off or change its interval or threshold
+      description: Send any of `active`, `interval_days`, `alert_threshold_ha`; omitted fields stay as they are.
+      operationId: updateMonitor
+      parameters: [{ $ref: "#/components/parameters/UuidId" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/PatchMonitor" } } }
+      responses:
+        "200": { description: Updated monitor, content: { application/json: { schema: { $ref: "#/components/schemas/Monitor" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Delete a monitor and its alerts (analyses it already started are kept)
+      operationId: deleteMonitor
+      parameters: [{ $ref: "#/components/parameters/UuidId" }]
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /territory:
+    get:
+      summary: "The monitored area: map frame and imagery source"
+      description: >
+        With `aoi_id` that area, otherwise the most recently created one. `source` states which satellite
+        data the platform uses, its coverage and limitations (show it next to the map).
+      operationId: getTerritory
+      parameters: [{ name: aoi_id, in: query, required: false, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Territory" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /dates:
+    get:
+      summary: Observation dates with images, allowed comparison pairs and a recommended pair
+      description: >
+        One entry per usable Sentinel-2 date (at least 30% clear area) with an RGB preview and an 8-bit NDVI map
+        (value = round((NDVI+1)/2*254), 255 = no data, so NDVI = value/254*2-1; use it for the 3D relief).
+        Both images are EPSG:3857 overlays placed by `bounds` = [[south, west], [north, east]].
+        A pair is allowed when both dates have cloud <= `rules.max_cloud_pct` and are >= `rules.min_gap_days` apart.
+        The recommended pair is the one closest to one year apart (same season) with the least cloud.
+        Dates appear after the area has had a finished analysis.
+      operationId: getDates
+      parameters: [{ name: aoi_id, in: query, required: false, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Dates" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /aois/{id}/ndvi-analysis:
+    get:
+      summary: NDVI change of the area between two observation dates
+      description: >
+        `from` and `to` must be dates from `GET /dates` that form an allowed pair, otherwise 422 `PAIR_UNAVAILABLE`
+        with `error.available_pairs` (the closest allowed pairs). The first request starts a short worker task
+        (about 2-10 s) and answers 202 with `task_id`; repeat the request (or poll `GET /ndvi-tasks/{id}`) until 200.
+        Finished results are cached.
+      operationId: getNdviAnalysis
+      parameters:
+        - { $ref: "#/components/parameters/UuidId" }
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200": { description: "Finished (or failed, see `status`)", content: { application/json: { schema: { $ref: "#/components/schemas/NdviAnalysis" } } } }
+        "202": { description: Being computed, content: { application/json: { schema: { $ref: "#/components/schemas/TaskAccepted" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { description: No usable pair for these dates (`PAIR_UNAVAILABLE`), content: { application/json: { schema: { $ref: "#/components/schemas/PairUnavailable" } } } }
+
+  /ndvi-tasks/{id}:
+    get:
+      summary: Poll an NDVI task (analysis or plots)
+      operationId: getNdviTask
+      parameters: [{ $ref: "#/components/parameters/UuidId" }]
+      responses:
+        "200": { description: Finished or failed, content: { application/json: { schema: { type: object } } } }
+        "202": { description: Still queued or running, content: { application/json: { schema: { $ref: "#/components/schemas/TaskAccepted" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /plots:
+    get:
+      summary: Land-cover plots of the area with NDVI dynamics, trend and priority
+      description: >
+        A plot is a connected ESA WorldCover patch (>= 1 ha) of one class (cropland, grassland, tree cover, shrubland,
+        bare, wetland), not a cadastral parcel; `kind` is the land-cover class, not a crop species. Sorted by
+        `priority_rank` (plots whose NDVI is falling first). Computed by a worker task like `ndvi-analysis`
+        (202 first, then 200). 409 `no_scenes` if the area has fewer than 3 observation dates.
+      operationId: getPlots
+      parameters: [{ name: aoi_id, in: query, required: false, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: "Finished (or failed, see `status`)", content: { application/json: { schema: { $ref: "#/components/schemas/Plots" } } } }
+        "202": { description: Being computed, content: { application/json: { schema: { $ref: "#/components/schemas/TaskAccepted" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /districts:
+    get:
+      summary: Pre-computed Challenge 4 districts (annual forest loss 2018-2025)
+      description: >
+        District results are computed offline (`python -m pipeline.challenge`, hours of Copernicus processing)
+        and loaded read-only at API start from `data/results/challenge4/<name>/result.json`.
+        Empty when none have been provided.
+      operationId: listDistricts
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/DistrictSummary" } } } } }
+
+  /districts/{name}/result:
+    get:
+      summary: Result of a district, schema version 1.1
+      description: >
+        The `result.json` of the offline run unchanged. The top level (`stats`, `polygons`, `layers`) is the long
+        pair 2018->2025 and reads like an `AnalysisResult`; `periods` lists every annual pair for period selection,
+        `downloads` links GeoTIFF/GeoJSON/CSV files under `/layers/challenge4/<name>/`, `summary` has area by year
+        and presumed cause. Polygon properties add `year`, `dating`, `presumed_cause`, `cause_confidence`, `cause_evidence`.
+      operationId: getDistrictResult
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string, pattern: "^[a-z0-9][a-z0-9_-]{0,63}$", example: zaamin } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DistrictResult" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /alerts:
+    get:
+      summary: Alerts about new loss above a monitor's threshold
+      operationId: listAlerts
+      parameters:
+        - { name: is_read, in: query, required: false, schema: { type: boolean } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+      responses:
+        "200": { description: OK, headers: { X-Total-Count: { $ref: "#/components/headers/TotalCount" } }, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Alert" } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /alerts/read-all:
+    post:
+      summary: Mark all unread alerts as read
+      operationId: markAllAlertsRead
+      responses:
+        "200": { description: Number of alerts changed, content: { application/json: { schema: { type: object, properties: { updated: { type: integer } } } } } }
+
+  /alerts/{id}:
+    patch:
+      summary: Mark an alert as read
+      operationId: markAlertRead
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      responses:
+        "204": { description: Marked }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, description: "Static token from the server's API_TOKEN; not needed when the server runs without it." }
+
+  headers:
+    TotalCount:
+      description: Number of rows matching the query, ignoring limit/offset.
+      schema: { type: integer }
+
+  parameters:
+    Limit: { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+    Offset: { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+    UuidId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Error:
+      description: >
+        Error in the unified format. Codes: invalid_json, invalid_name, invalid_polygon, area_too_large,
+        invalid_aoi_id, invalid_period, invalid_source, aoi_not_found, invalid_id, job_not_found,
+        invalid_interval, invalid_threshold, invalid_filter, alert_not_found, internal.
+      content: { application/json: { schema: { $ref: "#/components/schemas/ErrorBody" } } }
+
+  schemas:
+    ErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties: { code: { type: string }, message: { type: string } }
+
+    Health:
+      type: object
+      properties:
+        postgres: { type: string, enum: [ok, down] }
+        redis: { type: string, enum: [ok, down] }
+
+    IdResponse:
+      type: object
+      required: [id]
+      properties: { id: { type: string, format: uuid } }
+
+    JobResponse:
+      type: object
+      required: [job_id]
+      properties: { job_id: { type: string, format: uuid } }
+
+    GeoJsonPolygon:
+      type: object
+      description: GeoJSON Polygon in EPSG:4326 (lon, lat). The ML pipeline accepts at most 100 km2.
+      required: [type, coordinates]
+      properties:
+        type: { type: string, enum: [Polygon] }
+        coordinates: { type: array, items: { type: array, items: { type: array, items: { type: number }, minItems: 2 } } }
+
+    CreateAoi:
+      type: object
+      required: [name, geometry]
+      properties:
+        name: { type: string }
+        geometry: { $ref: "#/components/schemas/GeoJsonPolygon" }
+
+    Aoi:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        geometry: { $ref: "#/components/schemas/GeoJsonPolygon" }
+        created_at: { type: string, format: date-time }
+
+    NdviPoint:
+      type: object
+      properties:
+        date: { type: string, format: date }
+        ndvi: { type: number }
+
+    Period:
+      type: string
+      description: Inclusive date range `YYYY-MM-DD/YYYY-MM-DD`.
+      example: "2024-06-01/2024-08-31"
+
+    CreateAnalysis:
+      type: object
+      required: [aoi_id, period_before, period_after]
+      properties:
+        aoi_id: { type: string, format: uuid }
+        period_before: { $ref: "#/components/schemas/Period" }
+        period_after: { $ref: "#/components/schemas/Period" }
+        source: { type: string, enum: [copernicus, local], default: copernicus }
+
+    JobStatus:
+      type: object
+      required: [status, progress, created_at]
+      properties:
+        status: { type: string, enum: [queued, running, done, failed, cancelled] }
+        stage: { type: string, nullable: true, description: "Human-readable current step while running, e.g. \"Downloading imagery (before)\"" }
+        progress: { type: integer, minimum: 0, maximum: 100, description: "Approximate percent; steps are uneven (Copernicus download is most of the time)" }
+        error: { type: string, description: "Present when status is failed or cancelled" }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+
+    JobSummary:
+      type: object
+      description: One row of the analysis history.
+      properties:
+        job_id: { type: string, format: uuid }
+        aoi_id: { type: string, format: uuid }
+        status: { type: string, enum: [queued, running, done, failed, cancelled] }
+        stage: { type: string, nullable: true }
+        progress: { type: integer }
+        error: { type: string }
+        source: { type: string, enum: [copernicus, local] }
+        period_before: { $ref: "#/components/schemas/Period" }
+        period_after: { $ref: "#/components/schemas/Period" }
+        loss_area_ha: { type: number, nullable: true, description: "Only for done analyses" }
+        model_version: { type: string, nullable: true }
+        monitor_id: { type: string, format: uuid, nullable: true, description: "Set when a monitor started the analysis" }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time, nullable: true }
+
+    CancelResponse:
+      type: object
+      properties:
+        job_id: { type: string, format: uuid }
+        status: { type: string, enum: [running, cancelled] }
+        cancel_requested: { type: boolean }
+
+    LossFeature:
+      type: object
+      properties:
+        type: { type: string, enum: [Feature] }
+        geometry: { type: object }
+        properties:
+          type: object
+          properties:
+            area_ha: { type: number }
+            cause: { type: string, enum: [fire, logging, degradation], nullable: true, description: "Presumed cause (rule-based, no field data): fire = dNBR burn signal or NASA FIRMS hotspot within 1 km; logging = strong NDVI drop and a compact shape or a road within 200 m; degradation = everything else. null if not determined." }
+            cause_confidence: { type: string, enum: [high, medium, low], nullable: true }
+            cause_evidence: { type: string, nullable: true, description: "One-line list of the values behind the cause, e.g. dNBR 0.31>=0.27; FIRMS 2 within 1 km" }
+            became: { type: string, nullable: true, description: "Land-cover class after the loss (not produced yet, always null)" }
+            confidence: { type: number, nullable: true, description: "Ranking score within one run, not a calibrated probability; null for the threshold model" }
+
+    AnalysisResult:
+      type: object
+      properties:
+        job_id: { type: string, format: uuid }
+        aoi_id: { type: string, format: uuid }
+        period_before: { $ref: "#/components/schemas/Period" }
+        period_after: { $ref: "#/components/schemas/Period" }
+        stats:
+          type: object
+          properties:
+            forest_area_ha: { type: number }
+            loss_area_ha: { type: number }
+            loss_percent: { type: number }
+        polygons:
+          type: object
+          properties:
+            type: { type: string, enum: [FeatureCollection] }
+            features: { type: array, items: { $ref: "#/components/schemas/LossFeature" } }
+        layers:
+          type: object
+          properties:
+            before_rgb: { type: string, example: /layers/8f3c.../before_rgb.png }
+            after_rgb: { type: string }
+            loss_mask: { type: string }
+            bounds:
+              type: array
+              description: "[[south, west], [north, east]] of the PNG layers, for placing them on the map"
+              items: { type: array, items: { type: number }, minItems: 2, maxItems: 2 }
+              minItems: 2
+              maxItems: 2
+        model:
+          type: object
+          properties: { version: { type: string, example: rf_v1 } }
+        warnings:
+          type: array
+          description: Present only when non-empty (e.g. different seasons, FIRMS unavailable).
+          items: { type: string }
+
+    Territory:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        area_km2: { type: number }
+        bbox: { type: array, items: { type: number }, minItems: 4, maxItems: 4, description: "[west, south, east, north]" }
+        boundary: { $ref: "#/components/schemas/GeoJsonPolygon" }
+        source: { $ref: "#/components/schemas/ImagerySource" }
+        scenes: { type: object, properties: { count: { type: integer }, first: { type: string, format: date, nullable: true }, last: { type: string, format: date, nullable: true } } }
+
+    ImagerySource:
+      type: object
+      properties:
+        name: { type: string }
+        type: { type: string }
+        provider: { type: string }
+        resolution_m: { type: number }
+        revisit_days: { type: number }
+        coverage: { type: string }
+        limitations: { type: array, items: { type: string } }
+
+    Dates:
+      type: object
+      properties:
+        aoi_id: { type: string, format: uuid }
+        bounds: { type: array, items: { type: array, items: { type: number } }, nullable: true, description: "[[south, west], [north, east]] of the images" }
+        scenes:
+          type: array
+          items:
+            type: object
+            properties:
+              date: { type: string, format: date }
+              cloud_pct: { type: number, description: "Share of the area without a clear observation" }
+              ndvi_mean: { type: number, nullable: true }
+              preview: { type: string, example: /layers/scenes/<aoi>/2024-06-08_preview.png }
+              ndvi_map: { type: string, example: /layers/scenes/<aoi>/2024-06-08_ndvi.png }
+        rules: { type: object, properties: { min_gap_days: { type: integer }, max_cloud_pct: { type: number } } }
+        pairs: { type: array, items: { $ref: "#/components/schemas/DatePair" } }
+        recommended: { allOf: [{ $ref: "#/components/schemas/DatePair" }], nullable: true }
+
+    DatePair:
+      type: object
+      properties:
+        before: { type: string, format: date }
+        after: { type: string, format: date }
+        days: { type: integer }
+
+    TaskAccepted:
+      type: object
+      properties:
+        task_id: { type: string, format: uuid }
+        status: { type: string, enum: [queued, running] }
+
+    PairUnavailable:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, enum: [PAIR_UNAVAILABLE] }
+            message: { type: string }
+            available_pairs: { type: array, items: { $ref: "#/components/schemas/DatePair" } }
+
+    NdviAnalysis:
+      type: object
+      properties:
+        task_id: { type: string, format: uuid }
+        aoi_id: { type: string, format: uuid }
+        status: { type: string, enum: [done, failed] }
+        error: { type: string, description: "When status is failed" }
+        date_before: { type: string, format: date }
+        date_after: { type: string, format: date }
+        bbox: { type: array, items: { type: number }, description: "[west, south, east, north]" }
+        bounds: { type: array, items: { type: array, items: { type: number } } }
+        ndvi: { type: object, properties: { before: { type: number }, after: { type: number }, mean_change: { type: number } } }
+        images:
+          type: object
+          description: Overlay PNGs placed by `bounds`.
+          properties:
+            before: { type: string }
+            after: { type: string }
+            change: { type: string, description: "RGBA: red = NDVI decline, green = growth" }
+            ndvi_before: { type: string }
+            ndvi_after: { type: string }
+        zones:
+          type: object
+          description: "FeatureCollection; properties: id, kind (decline|growth), area_ha, mean_dndvi, ndvi_before, ndvi_after. |dNDVI| >= 0.15, >= 0.5 ha."
+        series:
+          type: object
+          properties:
+            territory: { type: array, items: { $ref: "#/components/schemas/NdviPoint" } }
+            decline_zones: { type: array, items: { $ref: "#/components/schemas/NdviPoint" }, description: "Mean NDVI of all decline zones on every saved scene date" }
+        source: { $ref: "#/components/schemas/ImagerySource" }
+        params: { type: object }
+
+    Plots:
+      type: object
+      properties:
+        task_id: { type: string, format: uuid }
+        aoi_id: { type: string, format: uuid }
+        status: { type: string, enum: [done, failed] }
+        error: { type: string }
+        plots:
+          type: object
+          description: >
+            FeatureCollection sorted by priority_rank. Properties: id, kind, worldcover_class, area_ha, ndvi (latest clear),
+            ndvi_date, trend_per_30d, dynamics [{date, ndvi}], score, priority (high|medium|low), priority_rank.
+            `notes` explains the definitions.
+        source: { $ref: "#/components/schemas/ImagerySource" }
+
+    DistrictSummary:
+      type: object
+      properties:
+        name: { type: string, example: zaamin }
+        area_km2: { type: number, nullable: true }
+        period_before: { $ref: "#/components/schemas/Period" }
+        period_after: { $ref: "#/components/schemas/Period" }
+        stats: { type: object, description: "forest_area_ha, loss_area_ha, loss_percent of the 2018->2025 pair" }
+        by_cause: { type: array, items: { type: object }, description: "Rows of the summary CSV: area_ha and polygons per presumed cause" }
+        periods: { type: integer, description: "Number of pairs in `periods`" }
+
+    DistrictResult:
+      allOf:
+        - $ref: "#/components/schemas/AnalysisResult"
+        - type: object
+          description: Schema 1.1 adds optional members; a 1.0 client can ignore them.
+          properties:
+            schema_version: { type: string, enum: ["1.1"] }
+            periods: { type: array, items: { type: object }, description: "One entry per pair: id, kind (annual|period), year, stats, layers, polygons_url" }
+            area: { type: object, description: "name, kind, area_km2, domain_km2, epsg, source" }
+            downloads: { type: object, additionalProperties: { type: string } }
+            summary: { type: object, description: "by_year and by_cause rows" }
+            legend: { type: object }
+            notes: { type: array, items: { type: string } }
+
+    CreateMonitor:
+      type: object
+      required: [aoi_id, interval_days, alert_threshold_ha]
+      properties:
+        aoi_id: { type: string, format: uuid }
+        interval_days: { type: integer, minimum: 1, maximum: 365 }
+        alert_threshold_ha: { type: number, minimum: 0 }
+
+    PatchMonitor:
+      type: object
+      minProperties: 1
+      properties:
+        active: { type: boolean }
+        interval_days: { type: integer, minimum: 1, maximum: 365 }
+        alert_threshold_ha: { type: number, minimum: 0 }
+
+    Monitor:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        aoi_id: { type: string, format: uuid }
+        interval_days: { type: integer }
+        alert_threshold_ha: { type: number }
+        active: { type: boolean }
+        last_run_at: { type: string, format: date-time, nullable: true }
+        last_job:
+          nullable: true
+          type: object
+          properties:
+            job_id: { type: string, format: uuid }
+            status: { type: string, enum: [queued, running, done, failed, cancelled] }
+            loss_area_ha: { type: number, nullable: true }
+            finished_at: { type: string, format: date-time, nullable: true }
+
+    Alert:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        monitor_id: { type: string, format: uuid }
+        job_id: { type: string, format: uuid }
+        loss_area_ha: { type: number }
+        is_read: { type: boolean }
+        created_at: { type: string, format: date-time }
