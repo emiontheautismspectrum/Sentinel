@@ -72,6 +72,18 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, code, status)
 }
 
+const (
+	resultCacheTTL   = time.Hour
+	districtCacheTTL = 10 * time.Minute
+)
+
+// writeRaw sends an already encoded JSON body.
+func writeRaw(w http.ResponseWriter, code int, body []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_, _ = w.Write(body)
+}
+
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	// Encode first: a value JSON cannot represent (NaN, Inf) must become a 500, not a 200 with an empty body.
 	body, err := json.Marshal(v)

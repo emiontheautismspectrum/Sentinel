@@ -138,12 +138,12 @@ func (s *Server) createAnalysis(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, "find done job", err)
 		return
 	} else if found {
-		res, err := s.buildResult(r.Context(), doneID)
+		body, err := s.resultBody(r.Context(), doneID)
 		if err != nil {
 			s.internal(w, "build cached result", err)
 			return
 		}
-		writeJSON(w, http.StatusOK, res)
+		writeRaw(w, http.StatusOK, body)
 		return
 	}
 
@@ -195,12 +195,32 @@ func (s *Server) getAnalysisResult(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "not_ready", "analysis is "+job.Status+", result is not available")
 		return
 	}
-	res, err := s.buildResult(r.Context(), id)
+	body, err := s.resultBody(r.Context(), id)
 	if err != nil {
 		s.internal(w, "build result", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, res)
+	writeRaw(w, http.StatusOK, body)
+}
+
+// resultBody returns the JSON of a finished analysis, through the Redis response cache.
+// A finished result never changes, so the entry only needs a TTL to bound memory.
+func (s *Server) resultBody(ctx context.Context, id uuid.UUID) ([]byte, error) {
+	key := "result:" + id.String()
+	if b, ok := s.queue.CacheGet(ctx, key); ok {
+		return b, nil
+	}
+	res, err := s.buildResult(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(res)
+	if err != nil {
+		return nil, err
+	}
+	b = append(b, '\n')
+	s.queue.CacheSet(ctx, key, b, resultCacheTTL)
+	return b, nil
 }
 
 func (s *Server) buildResult(ctx context.Context, id uuid.UUID) (map[string]any, error) {

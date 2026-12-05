@@ -171,12 +171,12 @@ func (s *Server) latestAnalysis(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, "latest done job", err)
 		return
 	}
-	res, err := s.buildResult(r.Context(), jobID)
+	body, err := s.resultBody(r.Context(), jobID)
 	if err != nil {
 		s.internal(w, "build result", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, res)
+	writeRaw(w, http.StatusOK, body)
 }
 
 // ---- Analyses ----

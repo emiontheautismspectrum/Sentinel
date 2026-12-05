@@ -260,6 +260,27 @@ def process(conn: psycopg.Connection, job_id: str) -> None:
         fail(conn, job_id, f"internal error: {exc.__class__.__name__}: {exc}")
 
 
+HEARTBEAT_FILE = Path(os.environ.get("WORKER_HEARTBEAT_FILE", "/tmp/worker.alive"))
+
+
+def start_heartbeat(rdb: redis.Redis, interval: float = 10.0) -> None:
+    """Touch HEARTBEAT_FILE every `interval` s while Redis answers; the container healthcheck
+    needs the file to be fresh. A thread keeps it alive during pipeline runs that last many minutes."""
+    import threading
+    import time
+
+    def beat() -> None:
+        while True:
+            try:
+                rdb.ping()
+                HEARTBEAT_FILE.touch()
+            except (redis.RedisError, OSError) as exc:
+                log.warning("heartbeat: %s", exc)
+            time.sleep(interval)
+
+    threading.Thread(target=beat, name="heartbeat", daemon=True).start()
+
+
 def connect_db() -> psycopg.Connection:
     return psycopg.connect(os.environ["DATABASE_URL"], autocommit=True)
 
@@ -268,6 +289,7 @@ def main() -> None:
     host, _, port = os.environ.get("REDIS_ADDR", "localhost:6379").partition(":")
     rdb = redis.Redis(host=host, port=int(port or 6379))
     log.info("worker started: model=%s, data dir=%s", MODEL, config.DATA_DIR)
+    start_heartbeat(rdb)
     conn = connect_db()
     while True:
         try:

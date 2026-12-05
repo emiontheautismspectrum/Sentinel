@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -47,4 +48,9 @@ func (q *Queue) CacheGet(ctx context.Context, key string) ([]byte, bool) {
 		return nil, false
 	}
 	return b, true
+}
+
+// CacheSet stores a response body; failures are ignored on purpose (the cache is optional, PostgreSQL is the source of truth).
+func (q *Queue) CacheSet(ctx context.Context, key string, body []byte, ttl time.Duration) {
+	_ = q.rdb.Set(ctx, key, body, ttl).Err()
 }
