@@ -125,15 +125,18 @@ def test_wilson_interval_known_values():
 
 def test_all_correct_gives_a_flagged_interval_of_nonzero_width():
     # Both models map exactly the reference loss: precision = recall = F1 = 1. A normal
-    # interval would be [1, 1]; the Wilson interval keeps the uncertainty of 10 points.
+    # interval would be [1, 1]; the Wilson interval keeps the uncertainty of the 10
+    # mapped points, and recall also the loss the 10 no-loss points may have missed.
     p1, l1 = _points("predicted_loss", 10, 10, True, True)
     p0, l0 = _points("predicted_no_loss", 10, 0, False, False, start=10)
     res = estimate(p1 + p0, {**l1, **l0}, {"predicted_loss": 100, "predicted_no_loss": 900}, bootstrap=200)
     for m in ("threshold", "rf"):
         r = res["models"][m]
         assert r["precision"] == r["recall"] == r["f1"] == 1.0
-        assert r["precision_ci"] == r["recall_ci"] == pytest.approx([0.7225, 1.0], abs=1e-4)
+        assert r["precision_ci"] == pytest.approx([0.7225, 1.0], abs=1e-4)
         assert "estimate 1" in r["ci_notes"]["precision"] and "estimate 1" in r["ci_notes"]["recall"]
+        # 100 / (100 + 900 * 0.2775): Wilson upper bound of 0 loss in 10 points of the other stratum
+        assert r["recall_ci"] == pytest.approx([0.2859, 1.0], abs=1e-4) and "widened" in r["ci_notes"]["recall"]
         assert r["f1_ci"] == [1.0, 1.0] and "zero width" in r["ci_notes"]["f1"]
     d = res["delta_f1_rf_minus_threshold"]
     assert d["estimate"] == 0 and d["ci"] == [0.0, 0.0] and "zero width" in d["ci_note"]
@@ -156,3 +159,18 @@ def test_empty_stratum():
     # A stratum with pixels but no points at all is refused, not silently dropped.
     with pytest.raises(PipelineError, match="fewer than 2"):
         estimate(p1, l1, {"predicted_loss": 100, "predicted_no_loss": 900})
+
+
+def test_recall_interval_counts_loss_the_sample_may_have_missed():
+    # All 10 loss points of a small stratum are found; a huge stratum has 0 loss in 100
+    # points. Wilson 0/100 allows a loss share up to 0.037 there, i.e. recall down to
+    # about 1000 / (1000 + 1e6 * 0.037) = 0.026, not just the uncertainty of 10 points.
+    p1, l1 = _points("predicted_loss", 10, 10, True, True)
+    p0, l0 = _points("predicted_no_loss", 100, 0, False, False, start=10)
+    res = estimate(p1 + p0, {**l1, **l0}, {"predicted_loss": 1000, "predicted_no_loss": 1_000_000}, bootstrap=100)
+    r = res["models"]["rf"]
+    assert r["recall"] == 1.0
+    assert r["recall_ci"][0] == pytest.approx(1000 / (1000 + 1e6 * 0.036994), abs=2e-3)
+    assert "predicted_no_loss (100 points" in r["ci_notes"]["recall"]
+    # Precision does not depend on unseen loss: its interval stays the Wilson one.
+    assert r["precision_ci"] == pytest.approx([0.7225, 1.0], abs=1e-4)

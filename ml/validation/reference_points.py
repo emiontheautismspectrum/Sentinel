@@ -22,7 +22,10 @@ size of the stratified estimate, n_eff = R (1 - R) / V, set to n, the number of
 points in the ratio's denominator (mapped loss for precision, reference loss for
 recall), when n_eff > n, R is 0 or 1, or V is 0 (as in the NCHS data presentation
 standards for proportions, Parker et al. 2017). Those last cases are flagged in
-"ci_notes". F1 = 2PR/(P+R) with a percentile interval from a stratified bootstrap
+"ci_notes". A stratum without any reference loss point adds nothing to recall's
+variance, although the model may miss loss there: recall's lower end is then
+lowered, if that is lower, to found / (total + sum N_h u_h), with u_h the Wilson
+upper bound of 0 loss points of n_h (also flagged). F1 = 2PR/(P+R) with a percentile interval from a stratified bootstrap
 (config.RANDOM_SEED, 2000 resamples). The F1 difference rf - threshold gets a
 paired bootstrap interval (both models scored on the same resampled points); a
 model counts as better on this level only when that interval excludes 0.
@@ -162,15 +165,17 @@ def estimate(points: list[dict], labels: dict[str, str], N: dict[str, int], leve
             boot_all.append(_f1(bp, br))
         boot_by_model[model] = boot_all
         boot = [b for b in boot_all if b is not None]
-        f1_ci = None
+        f1_ci, f1_raw = None, None
         if f1 is not None and boot:
-            lo, hi = np.percentile(boot, q)
-            f1_ci = [round(float(lo), 4), round(float(hi), 4)]
+            f1_raw = np.percentile(boot, q)
+            f1_ci = [round(float(v), 4) for v in f1_raw]
         n_mapped = int(sum(m[h].sum() for h in strata))
         n_ref = int(sum(y[h].sum() for h in strata))
         p_ci, p_neff, p_note = _ci(p_est, p_var, n_mapped, z)
         r_ci, r_neff, r_note = _ci(r_est, r_var, n_ref, z)
-        notes = {"precision": p_note, "recall": r_note, "f1": _boot_note(f1_ci, len(boot), bootstrap)}
+        r_ci, omission = _omission_bound(r_ci, my, y, by_h, N, z)
+        r_note = "; ".join(x for x in (r_note, omission) if x) or None
+        notes = {"precision": p_note, "recall": r_note, "f1": _boot_note(f1_raw, len(boot), bootstrap)}
         out["models"][model] = {
             "precision": None if p_est is None else round(p_est, 4), "precision_ci": p_ci,
             "recall": None if r_est is None else round(r_est, 4), "recall_ci": r_ci,
@@ -182,20 +187,43 @@ def estimate(points: list[dict], labels: dict[str, str], N: dict[str, int], leve
     a, b = out["models"]["rf"]["f1"], out["models"]["threshold"]["f1"]
     diffs = [x - y_ for x, y_ in zip(boot_by_model["rf"], boot_by_model["threshold"]) if x is not None and y_ is not None]
     delta = {"estimate": None if a is None or b is None else round(a - b, 4), "ci": None, "resamples_used": len(diffs)}
+    d_raw = None
     if delta["estimate"] is not None and diffs:
-        lo, hi = np.percentile(diffs, q)
-        delta["ci"] = [round(float(lo), 4), round(float(hi), 4)]
-    if note := _boot_note(delta["ci"], len(diffs), bootstrap):
+        d_raw = np.percentile(diffs, q)
+        delta["ci"] = [round(float(v), 4) for v in d_raw]
+    if note := _boot_note(d_raw, len(diffs), bootstrap):
         delta["ci_note"] = note
     out["delta_f1_rf_minus_threshold"] = delta
     return out
 
 
-def _boot_note(ci: list[float] | None, used: int, total: int) -> str | None:
-    """Flags a degenerate bootstrap interval: zero width, or resamples without reference loss."""
+def _omission_bound(r_ci, my, y, by_h, N, z):
+    """Recall's interval cannot see loss that the sample missed: a stratum with pixels but
+    no reference loss point adds nothing to the variance. Carry the Wilson upper bound of
+    that stratum's loss share (0 of n_h points) into the recall denominator and lower
+    the interval's lower end to it if that is lower. Returns (interval, note or None)."""
+    zero = [h for h in N if N[h] > 0 and len(by_h[h]) and not y[h].any()]
+    if r_ci is None or not zero:
+        return r_ci, None
+    found = sum(N[h] * my[h].mean() for h in N if len(my[h]))  # reference loss that the model maps
+    total = sum(N[h] * y[h].mean() for h in N if len(y[h]))  # all reference loss in the sample's strata
+    if found <= 0:
+        return r_ci, None
+    extra = sum(N[h] * wilson(0.0, len(by_h[h]), z)[1] for h in zero)
+    low = round(found / (total + extra), 4)
+    if low >= r_ci[0]:
+        return r_ci, None
+    where = ", ".join(f"{h} ({len(by_h[h])} points, {N[h]:,} pixels)" for h in zero)
+    return [low, r_ci[1]], (f"lower end widened from {r_ci[0]:g} to {low:g}: no reference loss point in {where}; "
+                            "up to the Wilson upper bound of loss there could be missed by the model")
+
+
+def _boot_note(ci, used: int, total: int) -> str | None:
+    """Flags a degenerate bootstrap interval (unrounded ends): zero width, or resamples
+    without reference loss."""
     parts = []
-    if ci is not None and ci[0] == ci[1]:
-        parts.append(f"zero width: every resample gives {ci[0]:g}")
+    if ci is not None and float(ci[1]) - float(ci[0]) == 0:
+        parts.append(f"zero width: every resample gives {float(ci[0]):.4g}")
     if used < total:
         parts.append(f"{total - used} of {total} resamples had no reference loss and were skipped")
     return "; ".join(parts) or None
