@@ -1,13 +1,13 @@
-# Deploying UzSpace to a VPS
+# Deploying Terraxis to a VPS
 
 One Docker Compose stack: PostgreSQL/PostGIS, Redis, Go API, ML worker, Nginx (serves the built web app, `/api/`,
-`/layers/`) and, on a VPS, Caddy in front for automatic HTTPS. Optional monitoring profile.
+`/layers/`) with HTTPS from Let's Encrypt (Certbot). Optional monitoring profile.
 
 ## Server
 
 - Linux (Ubuntu 22.04/24.04), 2 vCPU, **4 GB RAM** (8 GB if you will run real Copernicus analyses), 40 GB disk
   (images ~3 GB, `outputs/challenge4` ~80 MB, `data/` grows with analyses and the Sentinel cache).
-- A domain whose A record points to the server (needed for Let's Encrypt).
+- A domain whose A records (`@` and `www`) point to the server (needed for Let's Encrypt; this project uses `terraxis.ink`).
 - Firewall: only 22, 80, 443. `ufw allow OpenSSH && ufw allow 80,443/tcp && ufw enable`.
 - Docker Engine + Compose v2.24 or newer (`docker compose version`).
 
@@ -16,9 +16,9 @@ One Docker Compose stack: PostgreSQL/PostGIS, Redis, Go API, ML worker, Nginx (s
 ```bash
 git clone <repo> /opt/uzspace && cd /opt/uzspace
 cp deploy/.env.example deploy/.env
-$EDITOR deploy/.env     # strong POSTGRES_PASSWORD, API_TOKEN, DOMAIN=your.domain, GRAFANA_PASSWORD;
+$EDITOR deploy/.env     # strong POSTGRES_PASSWORD, API_TOKEN, GRAFANA_PASSWORD;
                         # OPENEO_*/FIRMS_MAP_KEY only if you want live Copernicus analyses
-docker compose -p uzspace -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build
+docker compose -p uzspace -f deploy/docker-compose.yml up -d --build
 ```
 
 Always use the same project name (`-p uzspace`): the database lives in the `uzspace_pgdata` volume and a different
@@ -33,7 +33,7 @@ short-interval monitors without credentials.
 ## Monitoring
 
 ```bash
-docker compose -p uzspace -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml --profile monitoring up -d
+docker compose -p uzspace -f deploy/docker-compose.yml --profile monitoring up -d
 ssh -L 3000:localhost:3000 -L 9090:localhost:9090 user@server     # Grafana :3000 (admin / GRAFANA_PASSWORD), Prometheus :9090
 ```
 
@@ -57,7 +57,7 @@ server. Restore was tested on a throw-away stack; test it on yours once after se
 ## Update and rollback
 
 ```bash
-git pull && docker compose -p uzspace -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build
+git pull && docker compose -p uzspace -f deploy/docker-compose.yml up -d --build
 git checkout <previous-tag> && docker compose ... up -d --build      # rollback; data volumes are untouched
 ```
 
@@ -71,3 +71,26 @@ keeps already imported districts when the folder is empty or any folder fails va
   public (it only serves map images and downloads).
 - Rotate the Copernicus OAuth client and the FIRMS key after the hackathon.
 - `deploy/docker-compose.override.yml` (host-network worker for restrictive networks) is local-only and untracked.
+
+## Domain and HTTPS (Nginx + Certbot)
+
+The web container serves HTTP on 80 and, once a certificate exists, HTTPS on 443 (`deploy/nginx/`). Until a certificate
+exists `90-ssl-guard.sh` removes the HTTPS server so nginx still starts; the site stays reachable by IP over HTTP.
+
+1. DNS: `A @` and `A www` -> the server IP. In the cloud console allow inbound TCP 80 and 443.
+2. Issue the certificate (once DNS resolves):
+   ```bash
+   mkdir -p certbot/www certbot/conf
+   docker compose -p uzspace -f deploy/docker-compose.yml --profile certbot run --rm certbot certonly \
+     --webroot -w /var/www/certbot -d terraxis.ink -d www.terraxis.ink --agree-tos -m you@example.com --no-eff-email
+   docker compose -p uzspace -f deploy/docker-compose.yml up -d --no-build --force-recreate nginx
+   ```
+3. Renewal (cron, twice a day): `docker compose -p uzspace -f deploy/docker-compose.yml --profile certbot run --rm certbot renew --webroot -w /var/www/certbot && docker compose -p uzspace -f deploy/docker-compose.yml exec -T nginx nginx -s reload`.
+4. `certbot/` holds private keys: it is git-ignored. Rollback: `docker tag uzspace-nginx:prev uzspace-nginx:latest` and recreate nginx.
+
+## Copernicus blocked from the server
+
+Some hosts (Yandex Cloud ru-central1) cannot reach `openeo.dataspace.copernicus.eu`: live analyses fail with
+"Cannot reach the openEO backend". Workaround: run an HTTP proxy on a machine that can, forward it with
+`ssh -N -R 172.17.0.1:3128:127.0.0.1:3128 user@server` (needs `GatewayPorts clientspecified` in sshd) and set
+`COPERNICUS_PROXY=http://host.docker.internal:3128` in `deploy/.env`, then recreate the worker.

@@ -1,16 +1,4 @@
-# Template: the nginx image substitutes ${API_TOKEN} at start (NGINX_ENVSUBST_FILTER keeps $host etc. intact).
-server {
-    listen 80;
-    server_tokens off;
-    client_max_body_size 2m;
-
-    gzip on;
-    gzip_types application/json application/geo+json text/css application/javascript image/svg+xml;
-    gzip_min_length 1024;
-
-    add_header X-Content-Type-Options nosniff always;
-    add_header Referrer-Policy strict-origin-when-cross-origin always;
-
+# Shared by the HTTP and HTTPS servers. ${API_TOKEN} is substituted by the nginx image at start.
     location /api/ {
         proxy_pass http://api:8080;
         proxy_set_header Host $host;
@@ -55,4 +43,3 @@ server {
         add_header Cache-Control "no-cache";
         try_files $uri /index.html;
     }
-}

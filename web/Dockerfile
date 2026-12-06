@@ -10,7 +10,9 @@ RUN npx vite build
 
 FROM nginx:1.27-alpine
 COPY --from=build /web/dist /usr/share/nginx/html
-COPY deploy/nginx.conf /etc/nginx/templates/default.conf.template
+COPY deploy/nginx/default.conf.template deploy/nginx/ssl.conf.template deploy/nginx/locations.inc.template /etc/nginx/templates/
+COPY deploy/nginx/90-ssl-guard.sh /docker-entrypoint.d/90-ssl-guard.sh
+RUN chmod +x /docker-entrypoint.d/90-ssl-guard.sh
 COPY api/openapi.yaml /usr/share/nginx/html/openapi.yaml
 # envsubst only fills API_TOKEN; nginx's own $variables stay untouched
 ENV NGINX_ENVSUBST_FILTER=API_TOKEN API_TOKEN=

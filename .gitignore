@@ -244,3 +244,6 @@ uzspace-hackathon/
 # Backups and monitoring secrets
 /backups/
 deploy/monitoring/api_token
+
+# Let's Encrypt state (private keys)
+/certbot/
