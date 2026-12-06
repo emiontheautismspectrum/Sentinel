@@ -18,6 +18,7 @@ import numpy as np  # noqa: E402
 from matplotlib.collections import PolyCollection  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from PIL import Image  # noqa: E402
+from scipy import ndimage  # noqa: E402
 
 Image.MAX_IMAGE_PIXELS = None
 
@@ -57,7 +58,25 @@ def style_axes(ax):
     ax.set_yticks([])
 
 
-def map_figure(district, title, out_name, halo_size):
+
+def fill_backdrop(arr, close_px=14, blur_px=6, color_sigma=12):
+    """Make the forest-mask backdrop continuous: close the holes (fields, built-up land) and
+    fill their colour from neighbouring pixels, then soften the outline. Cosmetic only."""
+    a = arr[..., 3] > 0.05
+    st = ndimage.generate_binary_structure(2, 2)
+    closed = ndimage.binary_closing(np.pad(a, close_px * 2), structure=st, iterations=close_px)
+    closed = ndimage.binary_fill_holes(closed)[close_px * 2:-close_px * 2, close_px * 2:-close_px * 2]
+    w = a.astype(float)
+    out = np.zeros_like(arr)
+    for c in range(3):
+        num = ndimage.gaussian_filter(arr[..., c] * w, color_sigma)
+        den = ndimage.gaussian_filter(w, color_sigma)
+        smooth = num / np.maximum(den, 1e-6)
+        out[..., c] = np.where(a, arr[..., c], smooth * 0.45)
+    out[..., 3] = ndimage.gaussian_filter(closed.astype(float), blur_px)
+    return out
+
+def map_figure(district, title, out_name, halo_size, close_px=14, color_sigma=12):
     base, feats, res = load(district)
     (lat0, lon0), (lat1, lon1) = res["layers"]["bounds"]
     x0, y0 = merc(lon0, lat0)
@@ -67,6 +86,7 @@ def map_figure(district, title, out_name, halo_size):
     img.thumbnail((1500, 1500))
     arr = np.asarray(img).astype(float) / 255.0
     arr[..., :3] = np.clip(arr[..., :3] * 1.25, 0, 1)
+    arr = fill_backdrop(arr, close_px=close_px, color_sigma=color_sigma)
 
     fig, ax = plt.subplots(figsize=(8, 6.2), dpi=150)
     fig.patch.set_facecolor(BG)
@@ -119,7 +139,7 @@ def map_figure(district, title, out_name, halo_size):
     leg = ax.legend(handles=handles, loc="lower left", frameon=True, facecolor=PANEL,
                     edgecolor="#2c303b", labelcolor=TEXT, fontsize=9)
     leg.get_frame().set_alpha(0.92)
-    fig.text(0.96, 0.02, "Sentinel-2 L2A summer composite 2025, forest mask only",
+    fig.text(0.96, 0.02, "Sentinel-2 L2A summer composite 2025; gaps in the forest mask are filled for display",
              color=MUTED, fontsize=7.5, ha="right")
     fig.subplots_adjust(left=0.02, right=0.98, bottom=0.04, top=0.86)
     fig.savefig(OUT / out_name, facecolor=BG)
@@ -165,6 +185,6 @@ def year_figure(out_name):
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     print("bostanlyk", map_figure("bostanlyk", "Bostanlyk", "map-bostanlyk.png", 70))
-    print("zaamin", map_figure("zaamin", "Zaamin", "map-zaamin.png", 160))
+    print("zaamin", map_figure("zaamin", "Zaamin", "map-zaamin.png", 160, close_px=38, color_sigma=30))
     year_figure("loss-by-year.png")
     print("written to", OUT)
