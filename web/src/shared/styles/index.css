@@ -1,0 +1,174 @@
+@import 'tailwindcss';
+/* Poppins: латиница. Кириллицы в нём нет, поэтому кириллические глифы берутся из Onest (близкие пропорции). */
+@import '@fontsource/poppins/latin-400.css';
+@import '@fontsource/poppins/latin-500.css';
+@import '@fontsource/poppins/latin-600.css';
+@import '@fontsource/poppins/latin-700.css';
+@import '@fontsource/poppins/latin-ext-400.css';
+@import '@fontsource-variable/onest';
+/* Точечный шрифт для подписей, кнопок и навигации: Doto (OFL). Только латиница, кириллица берётся из Onest. */
+@import '@fontsource-variable/doto/wght.css';
+
+/*
+ * Палитра (тёмная, космическая). Единственное место, где записаны HEX: дальше везде var(--color-*).
+ * Плоские поверхности, без градиентов и свечений. Статусные цвета и шкала NDVI — данные, а не палитра интерфейса.
+ */
+:root {
+  --color-text: #ececf0;        /* основной текст */
+  --color-text-muted: #9ea2ae;  /* подписи, второстепенный текст */
+  --color-accent: #94dccb;      /* кнопки, ссылки, активные элементы, прогресс */
+  --color-bg: #14161c;          /* фон страницы */
+  --color-bg-2: #22252d;        /* карточки, панели, модалки */
+  --color-extra: #5d7a99;       /* бейджи, вторичные кнопки, рамки, графики */
+
+  /* статусы и данные */
+  --color-alert: #e5675c;
+  --color-warn: #e0b07a;
+  --color-ok: #7cc055;
+  --color-soil: #b8814f;
+  --color-straw: #e6d25a;
+  --color-leaf: #7cc055;
+  --color-forest: #1f9a4a;
+}
+
+/* Имена утилит Tailwind ссылаются на переменные из :root (inline: значения не копируются в @theme). */
+@theme inline {
+  --color-text: var(--color-text);
+  --color-text-muted: var(--color-text-muted);
+  --color-accent: var(--color-accent);
+  --color-bg: var(--color-bg);
+  --color-bg-2: var(--color-bg-2);
+  --color-extra: var(--color-extra);
+  --color-alert: var(--color-alert);
+  --color-warn: var(--color-warn);
+  --color-ok: var(--color-ok);
+  --color-soil: var(--color-soil);
+  --color-straw: var(--color-straw);
+  --color-leaf: var(--color-leaf);
+  --color-forest: var(--color-forest);
+
+  /* прежние имена остаются рабочими, но берут цвет из шести переменных */
+  --color-bg-0: var(--color-bg);
+  --color-bg-1: var(--color-bg-2);
+  --color-deep: var(--color-bg);
+  --color-line: color-mix(in srgb, var(--color-extra) 45%, var(--color-bg));
+  --color-line-2: var(--color-extra);
+  --color-fg-1: var(--color-text);
+  --color-fg-2: color-mix(in srgb, var(--color-text) 72%, var(--color-text-muted));
+  --color-fg-3: var(--color-text-muted);
+  --color-ink: var(--color-text);
+  --color-accent-lt: var(--color-accent);
+  --color-teal: var(--color-extra);
+  --color-teal-lt: var(--color-accent);
+  --color-sand: var(--color-warn);
+  --color-space: var(--color-bg);
+}
+
+@theme {
+  --font-pixel: 'Doto Variable', 'Onest Variable', ui-monospace, 'SF Mono', Menlo, monospace;
+  --font-sans: 'Poppins', 'Onest Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --shadow-float: 0 0 0 1px var(--color-extra);
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --animate-pulse-ring: pulse-ring 2s var(--ease-out) infinite;
+  --animate-shimmer: shimmer 1.4s linear infinite;
+  @keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-accent) 55%, transparent); } 100% { box-shadow: 0 0 0 16px transparent; } }
+  @keyframes shimmer { to { background-position: -200% 0; } }
+}
+
+:root { color-scheme: dark; }
+html, body, #root { height: 100%; }
+body { margin: 0; background: var(--color-bg); color: var(--color-text); font-family: var(--font-sans); font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+::selection { background: color-mix(in srgb, var(--color-accent) 30%, transparent); }
+a:not([class]) { color: var(--color-accent); }
+button { font: inherit; }
+button, a, select, [role='slider'] { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+p { text-wrap: pretty; }
+h1, h2 { text-wrap: balance; }
+.sr-only-focus:not(:focus) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Шкала NDVI как элемент айдентики */
+.ndvi-ramp { background: linear-gradient(90deg, #1e5f9a 0%, #8c5a32 10%, #c8aa5a 28%, #e6d25a 42%, #8cbe46 62%, #32963c 82%, #0a642d 100%); }
+
+/* MapLibre */
+.maplibregl-ctrl-scale { background: color-mix(in srgb, var(--color-bg-2) 85%, transparent) !important; color: var(--color-fg-2) !important; border-color: var(--color-fg-3) !important; font-family: var(--font-sans); font-size: 10px; }
+.maplibregl-canvas { outline: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+@media print {
+  body { background: #fff; color: #111; }
+  .no-print { display: none !important; }
+}
+
+/* Автодемо шторки на главной: один и тот же цикл для маски и линии */
+@keyframes swipe-clip {
+  0%, 8% { clip-path: inset(0 0 0 100%); animation-timing-function: var(--ease-in-out); }
+  42% { clip-path: inset(0 0 0 0%); }
+  56% { clip-path: inset(0 0 0 0%); animation-timing-function: var(--ease-in-out); }
+  90%, 100% { clip-path: inset(0 0 0 100%); }
+}
+@keyframes swipe-line {
+  0%, 8% { left: 100%; animation-timing-function: var(--ease-in-out); }
+  42% { left: 0%; }
+  56% { left: 0%; animation-timing-function: var(--ease-in-out); }
+  90%, 100% { left: 100%; }
+}
+.swipe-clip { animation: swipe-clip 12s infinite; animation-play-state: var(--play, running); }
+.swipe-line { animation: swipe-line 12s infinite; animation-play-state: var(--play, running); }
+@media (prefers-reduced-motion: reduce) {
+  .swipe-clip { animation: none !important; clip-path: inset(0 0 0 50%); }
+  .swipe-line { animation: none !important; left: 50%; }
+}
+
+@keyframes icon-scan { 0%, 100% { transform: translateX(-14px); } 50% { transform: translateX(14px); } }
+@keyframes icon-ring { 0% { transform: scale(0.6); opacity: 0.9; } 100% { transform: scale(1.7); opacity: 0; } }
+@keyframes icon-rise { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+@keyframes icon-draw { 0% { stroke-dashoffset: 90; } 60%, 100% { stroke-dashoffset: 0; } }
+@keyframes icon-rise-bar { from { transform: scaleY(0.82); } to { transform: scaleY(1); } }
+
+/* Лендинг: смена модулей, прогресс автопереключения, спутник на орбите */
+@keyframes module-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@keyframes orbit-spin { to { transform: rotate(360deg); } }
+.module-in { animation: module-in 0.45s var(--ease-out); }
+.orbit-spin { animation: orbit-spin 28s linear infinite; transform-box: view-box; }
+.orbit-spin-rev { animation: orbit-spin 44s linear infinite reverse; transform-box: view-box; }
+
+/* Слабые устройства: меньше движения и фоновой работы */
+html[data-perf='low'] .module-in, html[data-perf='none'] .module-in { animation: none; }
+html[data-perf='none'] .swipe-clip, html[data-perf='none'] .swipe-line { animation: none; clip-path: inset(0 0 0 50%); }
+html[data-perf='none'] .swipe-line { left: 50%; }
+
+/* Появление блоков при прокрутке (класс ставит IntersectionObserver на главной) */
+.reveal { opacity: 0; transform: translateY(24px); transition: opacity 0.7s var(--ease-out), transform 0.7s var(--ease-out); transition-delay: var(--d, 0ms); }
+.reveal.is-in { opacity: 1; transform: none; }
+
+/* Логотип: мигание левой половины кроны и бегущая линия сканирования */
+.logo-blink { animation: logo-blink 2.4s steps(1, end) infinite; }
+@keyframes logo-blink { 0%, 45% { fill-opacity: var(--hi); } 50%, 80% { fill-opacity: var(--lo); } 85%, 100% { fill-opacity: var(--hi); } }
+.logo-scan { animation: logo-scan 1.2s linear infinite; }
+@keyframes logo-scan { to { stroke-dashoffset: -8.4; } }
+@media (prefers-reduced-motion: reduce) { .logo-blink, .logo-scan { animation: none !important; } .logo-blink { fill-opacity: 0.3; } }
+
+/* Иконки модулей на главной ведёт прокрутка: --p от 0 до 1 задаёт, какая часть анимации проиграна (без таймеров); растянута на весь шаг */
+.icon-once * { animation-duration: 2.6s !important; animation-iteration-count: 1 !important; animation-fill-mode: both !important; animation-play-state: paused !important; animation-delay: calc(var(--p, 1) * -2.6s) !important; }
+
+/* Маркер раздела из точек: число точек равно номеру раздела; точки появляются по очереди, когда блок попадает в окно */
+.dots { display: inline-flex; gap: 0.35rem; }
+.dots > i { display: block; width: 0.8rem; height: 0.8rem; border-radius: 9999px; background: currentColor; transform: scale(0); opacity: 0; }
+.dots.is-in > i { animation: dot-pop 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) forwards; animation-delay: calc(var(--i) * 150ms); }
+@keyframes dot-pop { 0% { transform: scale(0); opacity: 0; } 60% { opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .dots > i { transform: none; opacity: 1; animation: none !important; } }
+
+/* Пиксельное поле раздела: фигурки появляются и гаснут шагами; вне экрана и при «уменьшить движение» не двигаются */
+.px-blink { opacity: 0; animation: px-blink 6s steps(1, end) infinite; animation-play-state: paused; }
+.pixels.px-on .px-blink { animation-play-state: running; }
+@keyframes px-blink { 0%, 18% { opacity: 0; } 20%, 46% { opacity: 1; } 48%, 52% { opacity: 0; } 54%, 80% { opacity: 1; } 82%, 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .px-blink { animation: none !important; opacity: 0.7; } }

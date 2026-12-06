@@ -60,6 +60,7 @@ func (s *Store) ImportDistricts(ctx context.Context, root string) (int, error) {
 		return 0, err
 	}
 	n := 0
+	invalid := 0 // folders whose result.json exists but could not be used
 	loadedNames := []string{}
 	for _, e := range entries {
 		if !e.IsDir() || !ValidDistrictName(e.Name()) {
@@ -96,6 +97,14 @@ func (s *Store) ImportDistricts(ctx context.Context, root string) (int, error) {
 		n++
 	}
 	// The folder is the source of truth: a district whose result is gone from it disappears from the API too.
+	// But never prune from an empty/unreadable mount or while any folder failed validation: that would wipe
+	// good data (and cascade to its polygons) because of a bad deploy.
+	if len(loadedNames) == 0 || invalid > 0 {
+		if n == 0 || invalid > 0 {
+			slog.Warn("district prune skipped", "loaded", len(loadedNames), "invalid", invalid)
+		}
+		return n, nil
+	}
 	if _, err := s.pool.Exec(ctx, `DELETE FROM district_result WHERE name <> ALL($1::text[])`, loadedNames); err != nil {
 		return n, err
 	}

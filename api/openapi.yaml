@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: UzSpace API
+  title: Terraxis API
   version: 1.0.0
   description: >
     Forest-loss detection platform (Sentinel-2). The Go API stores areas of interest, queues analyses

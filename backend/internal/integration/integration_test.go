@@ -416,13 +416,12 @@ func TestDistrictsImportAndEndpoints(t *testing.T) {
 	if n, err := e.st.ImportDistricts(ctx, root); err != nil || n != 1 {
 		t.Fatalf("re-import: %d %v", n, err)
 	}
-	// removing a district folder removes it from the API
+	// an emptied/unmounted folder must NOT wipe the data already imported (bad deploy protection)
 	_ = os.RemoveAll(good)
 	if n, err := e.st.ImportDistricts(ctx, root); err != nil || n != 0 {
 		t.Fatalf("after removal: %d %v", n, err)
 	}
-	e.rdb.Del(ctx, "districts:list", "districts:result:zaamin") // what main() does via PurgeCache after the import
-	e.json("GET", "/api/districts/zaamin/result", nil, 404)
+	e.json("GET", "/api/districts/zaamin/result", nil, 200)
 	// a missing folder is not an error (no district results provided)
 	if n, err := e.st.ImportDistricts(ctx, filepath.Join(root, "missing")); err != nil || n != 0 {
 		t.Fatalf("missing root: %d %v", n, err)

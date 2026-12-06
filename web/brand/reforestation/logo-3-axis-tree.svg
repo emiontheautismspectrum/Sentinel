@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 80" width="900" height="240">
+  <rect width="300" height="80" rx="12" fill="#14161c"/>
+  <g transform="translate(16 8)"><g transform="rotate(26 32 32)"><path d="M3 32A29 9 0 0 1 61 32" fill="none" stroke="#5d7a99" stroke-width="1.6"/></g>
+  <g transform="rotate(-20 32 32)">
+    <path d="M32 58V28M32 44L24 36M32 39L40 31" fill="none" stroke="#ececf0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M32 58l-5 4M32 58l5 4" fill="none" stroke="#5d7a99" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="32" cy="19" r="10" fill="#94dccb"/>
+    <circle cx="22" cy="27" r="6.500" fill="#94dccb" fill-opacity=".75"/>
+    <circle cx="42.500" cy="25" r="7" fill="#94dccb" fill-opacity=".85"/>
+  </g>
+  <g transform="rotate(26 32 32)"><path d="M3 32A29 9 0 0 0 61 32" fill="none" stroke="#ececf0" stroke-width="1.8"/><circle cx="57.500" cy="29" r="2.300" fill="#14161c" stroke="#94dccb" stroke-width="1.6"/></g></g>
+  <text x="96" y="50" font-family="Poppins, 'Segoe UI', Arial, sans-serif" font-size="28" fill="#ececf0" letter-spacing="-0.5"><tspan font-weight="700">TERRA</tspan><tspan font-weight="700" fill="#94dccb">X</tspan><tspan font-weight="500">IS</tspan></text>
+</svg>

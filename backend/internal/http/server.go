@@ -27,6 +27,7 @@ func New(cfg config.Config, s *store.Store, q *queue.Queue) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.health)
+	mux.HandleFunc("GET /api/metrics", s.metrics)
 	mux.HandleFunc("POST /api/aois", s.createAOI)
 	mux.HandleFunc("GET /api/aois", s.listAOIs)
 	mux.HandleFunc("GET /api/aois/{id}", s.getAOI)

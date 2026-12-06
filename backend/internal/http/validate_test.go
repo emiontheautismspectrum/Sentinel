@@ -23,3 +23,14 @@ func TestValidatePeriods(t *testing.T) {
 		t.Fatal("expected error when before is after")
 	}
 }
+
+func TestValidatePeriodsRejectsPreSentinelYears(t *testing.T) {
+	old, err := parsePeriod("0008-06-01/0008-08-31") // a typo of 2008, seen in a real history row
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := parsePeriod("2025-06-01/2025-08-31")
+	if err := validatePeriods(old, a); err == nil {
+		t.Fatal("expected error for a period before 2015")
+	}
+}

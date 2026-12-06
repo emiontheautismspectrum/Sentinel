@@ -1,0 +1,33 @@
+groups:
+  - name: uzspace
+    rules:
+      - alert: ApiDown
+        expr: up{job="uzspace-api"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations: { summary: "UzSpace API is not answering" }
+      - alert: JobStuckRunning
+        expr: uzspace_oldest_running_seconds > 2700
+        for: 1m
+        labels: { severity: warning }
+        annotations: { summary: "An analysis has been running longer than 45 min (JOB_TIMEOUT is 40 min by default)" }
+      - alert: QueueNotMoving
+        expr: uzspace_oldest_queued_seconds > 900 and uzspace_jobs{status="running"} == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: "Jobs are queued but nothing is running: the worker is down or stuck" }
+      - alert: NoDistrictResults
+        expr: uzspace_districts == 0
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "No Challenge 4 districts are loaded (outputs/challenge4 missing or invalid)" }
+      - alert: DiskAlmostFull
+        expr: (node_filesystem_avail_bytes{mountpoint="/",fstype!="rootfs"} / node_filesystem_size_bytes{mountpoint="/",fstype!="rootfs"}) < 0.15
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "Less than 15% disk space left" }
+      - alert: ContainerRestarting
+        expr: increase(container_start_time_seconds{name=~".+"}[15m]) > 0 and on(name) (time() - container_start_time_seconds{name=~".+"}) < 900
+        for: 0m
+        labels: { severity: info }
+        annotations: { summary: "A container restarted in the last 15 minutes" }

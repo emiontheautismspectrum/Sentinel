@@ -233,3 +233,14 @@ vibe-wise-universal/
 Sentinel-main.zip
 results.zip
 deploy/docker-compose.override.yml
+
+# Frontend (web/): the generic "lib/" rule above must not hide src/shared/lib
+!web/src/shared/lib/
+web/node_modules/
+web/dist/
+web/dist-standalone/
+uzspace-hackathon/
+
+# Backups and monitoring secrets
+/backups/
+deploy/monitoring/api_token

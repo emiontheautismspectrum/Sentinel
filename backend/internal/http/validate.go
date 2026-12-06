@@ -34,6 +34,9 @@ func formatPeriod(p store.Period) string {
 
 // validatePeriods requires "before" to end before "after" starts.
 func validatePeriods(before, after store.Period) error {
+	if before.From.Year() < 2015 || after.From.Year() < 2015 {
+		return fmt.Errorf("periods must start in 2015 or later (Sentinel-2 L2A coverage)")
+	}
 	if !before.To.Before(after.From) {
 		return fmt.Errorf("period_before must end before period_after starts")
 	}

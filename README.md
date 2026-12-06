@@ -1,12 +1,13 @@
-# UzSpace: forest-loss detection and NDVI monitoring from Sentinel-2
+# Terraxis: forest-loss detection and NDVI monitoring from Sentinel-2
 
 UzSpace hackathon, Deforestation Detection track. The platform takes an area (polygon) and two periods, finds forest
 loss between them, measures it in hectares, gives a presumed cause per loss patch, prepares map layers, and can watch
 areas on a schedule with alerts. It also serves per-date NDVI products (time series, change zones, land-cover plots)
 and pre-computed Challenge 4 district results.
 
-This repository holds the Go backend, the Python ML worker and the ML pipeline. The frontend is built separately
-against the contract [`api/openapi.yaml`](api/openapi.yaml).
+This repository holds everything in one place: the React frontend (`web/`), the Go backend (`backend/`), the Python ML
+worker and pipeline (`ml/`), the pre-computed Challenge 4 results (`outputs/challenge4/`) and the deployment files
+(`deploy/`). The API contract is [`api/openapi.yaml`](api/openapi.yaml).
 
 ## Run it with one command
 
@@ -17,8 +18,16 @@ cp deploy/.env.example deploy/.env      # optional: add your keys (see below)
 docker compose -f deploy/docker-compose.yml up --build
 ```
 
-Check: `curl localhost/api/health` returns `{"postgres":"ok","redis":"ok"}`. All five services (postgres, redis, api,
-worker, nginx) report `healthy`.
+Open <http://localhost/> for the web app (Nginx serves the built frontend, `/api/` and `/layers/`). Check:
+`curl localhost/api/health` returns `{"postgres":"ok","redis":"ok"}`. All five services (postgres, redis, api, worker,
+nginx) report `healthy`. The deployed frontend is built in `real` mode: when the API is unreachable it shows an error,
+never demo data. District results (both Challenge 4 districts) are in **Monitoring -> Districts**.
+
+Optional monitoring (Prometheus, Grafana, node-exporter, cAdvisor, UIs on `127.0.0.1` only):
+`docker compose -f deploy/docker-compose.yml --profile monitoring up -d`. The API exposes Prometheus metrics at
+`/api/metrics` (job counts by status, oldest queued/running job, districts loaded); Nginx does not publish it.
+
+Deploying to a VPS (TLS, backups, rollback): [`docs/deploy.md`](docs/deploy.md).
 
 On the first start an empty database is filled with **pre-computed demo areas** (Namangan, Zaamin, Bostanlyk) together
 with their map layers, NDVI time series and scene images, so the demo works without internet or Copernicus access:
@@ -40,7 +49,10 @@ Set `SEED_DEMO=false` to skip the demo data.
 | `OPENEO_AUTH_CLIENT_ID`, `OPENEO_AUTH_CLIENT_SECRET` | Copernicus Data Space credentials (OIDC client credentials) for `source: copernicus`. Without them new Copernicus analyses fail with an authorization error. Create a client at <https://shapps.dataspace.copernicus.eu/dashboard> |
 | `FIRMS_MAP_KEY` | NASA FIRMS key, used for fire evidence in the presumed cause. Without it the cause is still computed from spectral evidence only and the result carries a warning. Key: <https://firms.modaps.eosdis.nasa.gov/api/map_key/> |
 | `ML_MODEL` | `rf` (Random Forest, default; `ml/artifacts/rf_v1.joblib` is in the repository, SHA-256 checked) or `threshold` (dNDVI baseline) |
-| `API_TOKEN` | Optional static bearer token. When set, every `/api` request except `/api/health` needs `Authorization: Bearer <token>`. Empty means an open API. `/layers/` stays public |
+| `API_TOKEN` | Optional static bearer token. When set, every `/api` request except `/api/health` needs `Authorization: Bearer <token>`. Empty means an open API. `/layers/` stays public. The bundled Nginx adds the header itself, so the token never reaches the browser bundle |
+| `HTTP_PORT` | Host port of the web app (default 80) |
+| `SEED_DEMO`, `SCHEDULER_TICK` | Demo seed on an empty database (default `true`); monitor scheduler tick (default `1m`) |
+| `DOMAIN`, `GRAFANA_PASSWORD` | VPS only: public domain for automatic TLS; Grafana admin password (see `docs/deploy.md`) |
 | `ML_LOCAL_OFFSET` | `auto`, `0` or `-1000`: reflectance offset of your own GeoTIFFs (`source: local`) |
 | `MAX_AREA_KM2` | Largest accepted area, default 100 (limit of the ML pipeline) |
 | `JOB_TIMEOUT` | How long an analysis may stay `running` before it is marked `failed`; default 40 minutes |
