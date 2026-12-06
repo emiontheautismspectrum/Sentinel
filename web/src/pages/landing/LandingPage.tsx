@@ -20,6 +20,7 @@ import { usePageTitle } from '@/shared/hooks/usePageTitle';
 import { CauseIcon, CompareIcon, NormIcon, PriorityIcon, RecoveryIcon, ZoneIcon } from './FeatureIcons';
 import { DotMarker, Eyebrow, HudFrame } from './Cosmos';
 import { useT } from '@/shared/i18n';
+import { PlanCards } from '@/pages/billing/PlanCards';
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
 // Чанк сцены начинает грузиться сразу при открытии страницы, а не после первого рендера.
@@ -249,6 +250,7 @@ export default function LandingPage() {
           <header data-intro className="absolute inset-x-0 top-0 z-20 flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-4 md:px-10">
             <Logo />
             <div className="ml-auto flex items-center gap-4 text-sm text-fg-2">
+              <a href="#pricing" className="whitespace-nowrap hover:text-text max-sm:hidden">{t('common.navBilling')}</a>
               <Link to="/about" className="whitespace-nowrap hover:text-text max-sm:hidden">{t('common.navAbout')}</Link>
               <SettingsMenu />
             </div>
@@ -373,12 +375,23 @@ export default function LandingPage() {
           </div>
         </section>
 
+        {/* Тарифы */}
+        <section id="pricing" className="relative z-10 overflow-hidden bg-bg py-20 sm:py-28">
+          <div className="mx-auto max-w-6xl px-5 md:px-10">
+            <div data-reveal><Eyebrow n="04">{t('landing.sPricing')}</Eyebrow></div>
+            <h2 data-reveal className="max-w-[20ch] text-[clamp(2rem,4.6vw,3.4rem)] leading-[1.06] font-semibold tracking-[-0.03em]">{t('landing.pricingTitle')}</h2>
+            <p data-reveal className="mt-4 mb-10 max-w-xl text-lg text-fg-2">{t('billing.lead')}</p>
+            <div data-reveal><PlanCards /></div>
+            <p className="mt-6 text-xs text-fg-3">{t('billing.note')}</p>
+          </div>
+        </section>
+
         {/* Финальный призыв: бирюзовая полоса */}
         <section data-cta-wrap className="relative z-10 overflow-hidden bg-extra text-bg py-24 sm:py-32">
           <PixelField seed={51} count={9} tone="dark" />
           <div className="relative mx-auto grid max-w-6xl items-center gap-14 px-5 md:px-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
             <div>
-              <div data-reveal><Eyebrow n="04" className="text-bg">{t('landing.s4')}</Eyebrow></div>
+              <div data-reveal><Eyebrow n="05" className="text-bg">{t('landing.s4')}</Eyebrow></div>
               <h2 data-reveal className="max-w-[16ch] text-[clamp(2rem,4.6vw,3.4rem)] leading-[1.06] font-semibold tracking-[-0.03em]">{t('landing.s4Title')}</h2>
               <p data-reveal className="mt-5 max-w-[46ch] font-pixel text-lg font-bold leading-relaxed text-bg">{t('landing.s4Text')}</p>
               <div data-reveal className="mt-8">

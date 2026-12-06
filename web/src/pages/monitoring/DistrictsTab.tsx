@@ -52,6 +52,16 @@ const patchesData = (patches: Patch[]): GeoJSON.FeatureCollection => ({
   type: 'FeatureCollection',
   features: patches.map((p, i) => ({ type: 'Feature', properties: { i, color: causeColor(p.cause), construction: p.construction }, geometry: p.geometry })),
 });
+/** Bounding-box centres: at district zoom a 0.5 ha polygon is smaller than a pixel, so each patch also gets a visible marker */
+const patchPoints = (patches: Patch[]): GeoJSON.FeatureCollection => ({
+  type: 'FeatureCollection',
+  features: patches.flatMap((p, i) => {
+    const pts = geoCoords(p.geometry);
+    if (!pts.length) return [];
+    const xs = pts.map((c) => c[0]), ys = pts.map((c) => c[1]);
+    return [{ type: 'Feature' as const, properties: { i, color: causeColor(p.cause) }, geometry: { type: 'Point' as const, coordinates: [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2] } }];
+  }),
+});
 
 export function DistrictMap({ period, patches, layer, focus, selected, dataLoading }: { period: Period; patches: Patch[]; layer: Layer; focus: number | null; selected: number | null; dataLoading: boolean }) {
   const { t } = useT();
@@ -94,11 +104,13 @@ export function DistrictMap({ period, patches, layer, focus, selected, dataLoadi
     m.addSource('rgb', { type: 'image', url: urls.after, coordinates: coords(b) });
     m.addSource('loss', { type: 'image', url: period.layers.loss_mask, coordinates: coords(b) });
     m.addSource('patches', { type: 'geojson', data: patchesData(latest.current) });
+    m.addSource('patch-points', { type: 'geojson', data: patchPoints(latest.current) });
     // linear resampling smooths the stair-stepped edges of the clipped RGB layer; polygons are the primary layer above it
     m.addLayer({ id: 'rgb', type: 'raster', source: 'rgb', paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear', 'raster-opacity': 0.8 } });
     m.addLayer({ id: 'loss', type: 'raster', source: 'loss', layout: { visibility: 'none' }, paint: { 'raster-opacity': 0.85, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } });
+    m.addLayer({ id: 'patch-dots', type: 'circle', source: 'patch-points', maxzoom: 13, paint: { 'circle-color': ['get', 'color'], 'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 4, 12, 7], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1, 'circle-opacity': 0.95 } });
     m.addLayer({ id: 'patch-fill', type: 'fill', source: 'patches', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.45 } });
-    m.addLayer({ id: 'patch-line', type: 'line', source: 'patches', paint: { 'line-color': ['get', 'color'], 'line-width': 1.5 } });
+    m.addLayer({ id: 'patch-line', type: 'line', source: 'patches', paint: { 'line-color': ['get', 'color'], 'line-width': 2 } });
     // Construction/clearing signal is a flag independent of the cause: dashed light outline on top
     m.addLayer({ id: 'patch-construction', type: 'line', source: 'patches', filter: ['==', ['get', 'construction'], true], paint: { 'line-color': '#ffffff', 'line-width': 1, 'line-dasharray': [2, 2] } });
     m.fitBounds(bounds, { padding: 40, duration: 0 });
@@ -107,14 +119,17 @@ export function DistrictMap({ period, patches, layer, focus, selected, dataLoadi
     return () => { map.current = null; };
   };
   // Polygons arrive after the map is built: update the source instead of rebuilding the map
-  useEffect(() => { (map.current?.getSource('patches') as GeoJSONSource | undefined)?.setData(patchesData(patches)); }, [patches]);
+  useEffect(() => {
+    (map.current?.getSource('patches') as GeoJSONSource | undefined)?.setData(patchesData(patches));
+    (map.current?.getSource('patch-points') as GeoJSONSource | undefined)?.setData(patchPoints(patches));
+  }, [patches]);
   useEffect(() => {
     const m = map.current;
     if (!m) return;
     apply(m, layer);
     const hot = selected ?? focus ?? -1;
     m.setPaintProperty('patch-fill', 'fill-opacity', ['case', ['==', ['get', 'i'], hot], 0.7, 0.45]);
-    m.setPaintProperty('patch-line', 'line-width', ['case', ['==', ['get', 'i'], hot], 4, 1.5]);
+    m.setPaintProperty('patch-line', 'line-width', ['case', ['==', ['get', 'i'], hot], 4, 2]);
   }, [layer, focus, selected]); // eslint-disable-line react-hooks/exhaustive-deps
   // Clicking a table row zooms to that patch
   useEffect(() => {

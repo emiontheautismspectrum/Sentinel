@@ -5,7 +5,7 @@ import { Logo } from '@/shared/ui/Logo';
 import { SettingsMenu } from '@/features/quality-switch/SettingsMenu';
 import { useAlerts } from '@/entities/loss/hooks';
 
-const links = [{ to: '/workspace', key: 'common.navWorkspace' }, { to: '/monitoring', key: 'monitoring.nav' }, { to: '/plots', key: 'common.navPlots' }, { to: '/report', key: 'common.navReport' }, { to: '/about', key: 'common.navAbout' }];
+const links = [{ to: '/workspace', key: 'common.navWorkspace' }, { to: '/monitoring', key: 'monitoring.nav' }, { to: '/plots', key: 'common.navPlots' }, { to: '/report', key: 'common.navReport' }, { to: '/billing', key: 'common.navBilling' }, { to: '/about', key: 'common.navAbout' }];
 
 /** `demo` оставлен для совместимости вызовов: надпись «Demo data» в шапке убрана, а происхождение данных видно в описании набора данных. */
 export function Header(_props: { demo?: boolean }) {

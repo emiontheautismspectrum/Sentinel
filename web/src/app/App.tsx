@@ -16,6 +16,7 @@ const LivePlots = lazy(() => import('@/pages/plots/LivePlots'));
 /** Участки: с настоящим бэкендом — его /plots, иначе богатый демо-набор. */
 const Plots = () => (env.live ? <LivePlots /> : <DemoPlots />);
 const Report = lazy(() => import('@/pages/report/ReportPage'));
+const Billing = lazy(() => import('@/pages/billing/BillingPage'));
 const About = lazy(() => import('@/pages/about/AboutPage'));
 const NotFound = lazy(() => import('@/pages/NotFoundPage'));
 
@@ -29,6 +30,7 @@ function AppRoutes() {
       <Route path="/monitoring" element={<Monitoring />} />
       <Route path="/plots" element={<Plots />} />
       <Route path="/report" element={<Report />} />
+      <Route path="/billing" element={<Billing />} />
       <Route path="/about" element={<About />} />
       <Route path="*" element={<NotFound />} />
     </Routes>

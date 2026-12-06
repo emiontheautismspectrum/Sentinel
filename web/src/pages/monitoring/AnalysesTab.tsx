@@ -31,7 +31,7 @@ function RunningJob({ jobId, onOpen, onClear }: { jobId: string; onOpen: () => v
         <span className="ml-auto text-sm font-medium tabular-nums">{s.progress}%</span>
       </div>
       <ProgressBar value={s.progress} label={t('monitoring.stRunning')} />
-      {s.error && <p className="mt-3 text-sm text-fg-2">{s.error}</p>}
+      {s.error && <p className="mt-3 text-sm text-fg-2">{/Cannot reach the openEO|openEO backend/i.test(s.error) ? t('monitoring.copernicusDown') : s.error}</p>}
       {cancel.isError && <p role="alert" className="mt-3 text-sm text-alert">{errText(cancel.error)}</p>}
       <div className="mt-4 flex gap-2">
         {isActive(s.status) && <Button size="sm" variant="outline" loading={cancel.isPending} onClick={() => cancel.mutate(jobId)}><X className="size-3.5" />{cancel.isPending ? t('monitoring.cancelling') : t('monitoring.cancelAnalysis')}</Button>}
