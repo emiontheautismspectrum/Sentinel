@@ -14,13 +14,9 @@ Sentinel-2 in, dated loss polygons with a presumed cause out. Thresholds are dec
 
 [Live demo](http://51.250.120.136/) · [Quick start](#quick-start) · [API contract](api/openapi.yaml) · [Validation report](docs/validation.md)
 
-Contents: [What it does](#what-it-does) · [How it works](#how-it-works) · [Results](#results) · [Architecture](#architecture) · [Quick start](#quick-start) · [Configuration](#configuration) · [API](#api) · [Challenge 4 districts](#challenge-4-districts) · [Accuracy and validation](#accuracy-and-validation) · [Tests](#tests) · [Security and data](#security-and-data) · [Use of AI](#use-of-ai) · [Known limitations](#known-limitations) · [Repository layout](#repository-layout) · [Team](#team)
+Contents: [What it does](#what-it-does) · [How it works](#how-it-works) · [Results](#results) · [Architecture](#architecture) · [Quick start](#quick-start) · [Configuration](#configuration) · [API](#api) · [Challenge 4 districts](#challenge-4-districts) · [Accuracy and validation](#accuracy-and-validation) · [Tests](#tests) · [Use of AI](#use-of-ai) · [Repository layout](#repository-layout) · [Team](#team)
 
 UzSpace hackathon, Deforestation Detection track. Give the platform a forest and a time range, and it tells you which patches lost their trees, in which year, how many hectares, and whether the signal looks like a fire, logging or slow degradation. For example: *"a 4 ha patch lost in 2023, compact shape, a road 0 m away, no fire hotspot nearby, so logging with medium confidence"*. It can also watch areas on a schedule and raise alerts, and it serves per-date NDVI products and pre-computed whole-district results.
-
-> **The rule behind everything: thresholds are declared before the results are looked at, and every label can be traced back to the numbers that produced it.**
-
-> ⚠️ **Causes are rule-based estimates without field data. Recall is not measured, and the second interpreter in the manual validation was an AI. See [Known limitations](#known-limitations).**
 
 ## What it does
 
@@ -197,12 +193,6 @@ docker compose -f deploy/docker-compose.yml run --rm --no-deps -v "$PWD/ml:/app/
   --entrypoint sh worker -c "pip install -q pytest && python -m pytest -q tests"       # ML tests, no network
 ```
 
-## Security and data
-
-- Secrets live only in git-ignored env files (`deploy/.env`; `ml/.env` for offline ML runs) and are never committed.
-- `API_TOKEN` is one static bearer secret, not per-user authentication; Nginx adds it server-side, so it never reaches the browser bundle.
-- The committed results (`outputs/challenge4/`) are derived products (GeoJSON, GeoTIFF, PNG, CSV), about 80 MB in total. Raw imagery and the download cache are not committed (`data/` holds only a placeholder).
-
 ## Use of AI
 
 The hackathon rules allow AI tools. All three engineering parts of this project were built with AI assistance; this section lists what was generated, how it was checked, and what remained a human decision.
@@ -224,25 +214,6 @@ The hackathon rules allow AI tools. All three engineering parts of this project 
 **AI in validation labels (disclosure).** For the manual accuracy samples, Claude labelled the same image chips blind, as a second interpreter, and its labels were recorded before the human labels were read. Disagreements were adjudicated by the ML owner after seeing the AI's labels; for Bostanlyk all 19 disagreements were resolved in favour of the AI label. Both original label sets are kept in `docs/validation/labels/`, and `docs/validation.md` reports the metrics with the human's original labels as a sensitivity check (Bostanlyk precision 0.56 with final labels, 0.29 with the human's original labels).
 
 **What AI did not decide.** The choice of data sources, the validation design, the acceptance thresholds, and what to claim in the results were human decisions. No result in this repository is an AI estimate without a computed source.
-
-## Known limitations
-
-**Detection and causes (ML)**
-1. Normalisation **under-estimates burn area** (fire id 11: 2.01 ha versus about 11.6 ha without it).
-2. A fire inside the July-August window is **diluted** by the median composite.
-3. The 2018→2025 layer **inflates fires**: the FIRMS window covers all seven years. The 1 km FIRMS radius also catches **field burning** at the forest edge.
-4. **Fields and orchards** inside the forest mask cause false alarms. WorldCover **under-maps sparse juniper** (Dynamic World shows +43% and +90% tree area).
-5. **Recall is not measured**, and the second interpreter was an AI. Causes are presumptions without field data (`logging` and `degradation` are not validated against ground truth). Terrain shadows on steep slopes are not corrected.
-6. The cause of the region-wide NDVI drop in 2021 and 2025 is not established (probably weather).
-
-**Platform**
-- A real Copernicus analysis takes 10-25 minutes; the demo uses pre-computed areas. Challenge 4 districts are pre-computed by the ML side and imported, not computed by the API.
-- Area at most 100 km² and bounding box at most 200 km² (pipeline limits); the centre must be at 30-50 N, 50-90 E.
-- `became` (what the land turned into) is **not implemented** and is always `null`: an unverified field would do more harm than good.
-- `confidence` of a polygon is a ranking score inside one run, not a probability (`null` for the threshold model).
-- NDVI change zones and plots use the saved NDVI maps (at most 640 px on the longest side), so their areas are accurate to about one map pixel. A **plot** is a connected ESA WorldCover patch, not a cadastral parcel, and priority says where to look, not what is wrong.
-- Zones between June and July partly reflect seasonal change, not damage: compare dates of the same season (the recommended pair does).
-- Very fresh imagery (last weeks) can fail the reflectance-scale check; the job then ends `failed` with a clear message.
 
 ## Repository layout
 
