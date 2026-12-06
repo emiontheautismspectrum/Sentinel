@@ -14,7 +14,7 @@ Sentinel-2 in, dated loss polygons with a presumed cause out. Thresholds are dec
 
 [Live demo](http://51.250.120.136/) · [Quick start](#quick-start) · [API contract](api/openapi.yaml) · [Validation report](docs/validation.md)
 
-Contents: [What it does](#what-it-does) · [How it works](#how-it-works) · [Results](#results) · [Architecture](#architecture) · [Quick start](#quick-start) · [Configuration](#configuration) · [API](#api) · [Challenge 4 districts](#challenge-4-districts) · [Accuracy and validation](#accuracy-and-validation) · [Tests](#tests) · [Use of AI](#use-of-ai) · [Repository layout](#repository-layout) · [Team](#team)
+Contents: [What it does](#what-it-does) · [How it works](#how-it-works) · [Results](#results) · [Maps and charts](#maps-and-charts) · [Architecture](#architecture) · [Quick start](#quick-start) · [Configuration](#configuration) · [API](#api) · [Challenge 4 districts](#challenge-4-districts) · [Accuracy and validation](#accuracy-and-validation) · [Tests](#tests) · [Use of AI](#use-of-ai) · [Repository layout](#repository-layout) · [Team](#team)
 
 UzSpace hackathon, Deforestation Detection track. Give the platform a forest and a time range, and it tells you which patches lost their trees, in which year, how many hectares, and whether the signal looks like a fire, logging or slow degradation. For example: *"a 4 ha patch lost in 2023, compact shape, a road 0 m away, no fire hotspot nearby, so logging with medium confidence"*. It can also watch areas on a schedule and raise alerts, and it serves per-date NDVI products and pre-computed whole-district results.
 
@@ -72,6 +72,16 @@ Live analysis (Workspace, Monitoring) runs the same pipeline on a user-drawn are
 | *Control forest (no logging)* | | *0.00 ha false loss* | 0 | | |
 
 *The whole-period pair and the sum of annual pairs are different measurements and are not additive.*
+
+### Maps and charts
+
+| | |
+|---|---|
+| ![Bostanlyk loss map](docs/media/map-bostanlyk.png)<br/>**Bostanlyk**: 394 loss polygons by presumed cause | ![Zaamin loss map](docs/media/map-zaamin.png)<br/>**Zaamin**: 22 polygons; the red cluster is the fire area that includes the 2021 fire (id 11) |
+
+![Loss by year](docs/media/loss-by-year.png)
+
+*Rendered from the committed results in `outputs/challenge4/` by [`scripts/make_readme_figures.py`](scripts/make_readme_figures.py) (they are renderings of the data, not screenshots of the web app). The map backdrop is the forest-masked Sentinel-2 summer composite of 2025.*
 
 ## Architecture
 
